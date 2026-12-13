@@ -1,0 +1,8 @@
+export type DeckProgress={id:string;phase?:'verify'|'copy'|'commit';done:number;total:number};
+export type GameExitEvent={kind:'rom'|'port';id:string};
+export type AppUpdateState={status:'idle'|'checking'|'available'|'downloading'|'downloaded'|'up-to-date'|'dev'|'error';version:string;nextVersion?:string|null;progress?:number;error?:string};
+declare global {interface Window {todojuegos:{call:(method:string,data?:any)=>Promise<{ok:boolean,data:any,error?:string}>,onChange:(cb:()=>void)=>()=>void,onDeckProgress:(cb:(progress:DeckProgress)=>void)=>()=>void,onGameExit?:(cb:(event:GameExitEvent)=>void)=>()=>void,onAppUpdate?:(cb:(state:AppUpdateState)=>void)=>()=>void}}}
+export async function api<T=any>(method:string,data?:any):Promise<T>{if(!window.todojuegos)throw Error('Abrí esta interfaz desde TodoJuegos.exe.');const r=await window.todojuegos.call(method,data);if(!r.ok)throw Error(r.error||'No se pudo completar la operación.');return r.data;}
+export function bytes(n:number=0){if(n<1024)return n+' B';const u=['KiB','MiB','GiB','TiB'];let i=-1;do{n/=1024;i++;}while(n>=1024&&i<3);return new Intl.NumberFormat('es-AR',{maximumFractionDigits:n>=100?0:1}).format(n)+' '+u[i];}
+export const number=(n:number=0)=>new Intl.NumberFormat('es-AR').format(n);
+export const platformNames:Record<string,string>={psx:'PlayStation',ps2:'PlayStation 2',ps3:'PlayStation 3',ps4:'PlayStation 4',android:'Android',switch2:'Nintendo Switch 2',switch:'Nintendo Switch',wii:'Nintendo Wii',wiiu:'Wii U',gamecube:'GameCube',n64:'Nintendo 64',snes:'Super Nintendo',nes:'NES',gba:'Game Boy Advance',gb:'Game Boy',gbc:'Game Boy Color',nds:'Nintendo DS','3ds':'Nintendo 3DS',mame:'Arcade · MAME',neogeo:'Neo Geo',dreamcast:'Dreamcast',megadrive:'Mega Drive',psp:'PSP',pc:'PC'};

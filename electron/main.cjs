@@ -1,0 +1,487 @@
+const {app,BrowserWindow,ipcMain,dialog,shell,protocol,net,safeStorage}=require('electron');
+let autoUpdater=null;
+try{autoUpdater=require('electron-updater').autoUpdater;}catch{}
+let appUpdateState={status:'idle',version:app.getVersion(),nextVersion:null,progress:0,error:''};
+function sendAppUpdate(patch){appUpdateState={...appUpdateState,...patch};if(win&&!win.isDestroyed())win.webContents.send('app-update',appUpdateState);}
+function setupAutoUpdater(){
+ if(!autoUpdater||test||!app.isPackaged)return;
+ try{
+  const yml=path.join(process.resourcesPath,'app-update.yml');
+  if(!fs.existsSync(yml)||!/^\s*provider\s*:/m.test(fs.readFileSync(yml,'utf8')))return;
+ }catch{return;}
+ autoUpdater.autoDownload=true;
+ autoUpdater.autoInstallOnAppQuit=true;
+ autoUpdater.on('checking-for-update',()=>sendAppUpdate({status:'checking',error:''}));
+ autoUpdater.on('update-available',info=>sendAppUpdate({status:'available',nextVersion:info?.version||null,error:''}));
+ autoUpdater.on('update-not-available',()=>sendAppUpdate({status:'up-to-date',error:''}));
+ autoUpdater.on('download-progress',p=>sendAppUpdate({status:'downloading',progress:Math.round(p?.percent||0)}));
+ autoUpdater.on('update-downloaded',info=>sendAppUpdate({status:'downloaded',nextVersion:info?.version||null,progress:100}));
+ autoUpdater.on('error',err=>sendAppUpdate({status:'error',error:err?.message||'No se pudo consultar la actualización.'}));
+ setTimeout(()=>{void autoUpdater.checkForUpdates().catch(()=>{});},6000).unref();
+}
+const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
+const {Core}=require('./core.cjs');const Community=require('./community.cjs');const Focus=require('./focus.cjs');const S=require('./shared.cjs');
+const PortUpdates=require('./port-updates.cjs');
+const DeckTransfer=require('./deck-transfer.cjs');
+const DeckLan=require('./deck-lan.cjs');
+const DeckSync=require('./deck-sync.cjs');
+const Workspace=require('./deck-workspace.cjs');
+const GameTransfer=require('./deck-game-transfer.cjs');
+const SyncFolders=require('./sync-folders.cjs');
+const FolderSend=require('./deck-folder-send.cjs');
+const {getSetting,setSetting}=require('./db.cjs');
+const BiosExport=require('./bios-export.cjs');
+const biosExportPlans=new WeakMap();
+app.setPath('userData',app.commandLine.getSwitchValue('user-data-dir')||path.join(app.getPath('appData'),'todojuegos-manager'));
+app.setName('Deckstop');
+protocol.registerSchemesAsPrivileged([{scheme:'todoart',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
+let win,core,portChecker,deckWork,deckSend,deckFolderWork;let picked=new Set(),plans=new Map();
+let deckTick=false,deckCatalog=[],deckOnline=false,deckResult='',deckSearch='',desktopSearch='';
+let deckOffset=0,deckScopeOffset=0,deckScope='',deckTotal=0,deckReceived=[],deckFolders=[];
+let deckConsole='',deckScopeConsole='',deckConsoles=[];
+let deckCycle,deckLibraryTotal=0,deckWorkspaceReady=false,deckFolderPaths={};
+let deckGameCapable=false,deckActiveGames=[],deckFolderLabels={};
+const activeWindowsGames=new Map(),lastSaveSync=new Map();
+const test=process.argv.includes('--test-mode');
+function arg(name){const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]:null;}
+function findRoot(){
+ const explicit=arg('--root')||process.env.DECKSTOP_ROOT||process.env.TODOJUEGOS_ROOT;
+ if(explicit)return path.resolve(explicit);
+ const pointer=path.join(app.getPath('userData'),'biblioteca.json');
+ try{const p=JSON.parse(fs.readFileSync(pointer,'utf8')).root;if(fs.existsSync(p))return p;}catch{}
+ const base=process.env.PORTABLE_EXECUTABLE_DIR||path.dirname(app.getPath('exe'));
+ const saved=['Deckstop','TodoJuegos'].some(name=>fs.existsSync(path.join(base,'configuraciones',name,'biblioteca.sqlite')));
+ return saved?base:null;
+}
+function ensureRoot(root){
+ if(root===path.parse(root).root||S.protectedPath(root)||fs.lstatSync(root).isSymbolicLink()||!fs.statSync(root).isDirectory())throw Error('Elegí una carpeta de biblioteca distinta de la raíz del disco y de las carpetas de Windows.');
+ for(const category of S.CATEGORIES){
+  const folder=S.safePath(root,path.join(root,category),{write:true});
+  fs.mkdirSync(folder,{recursive:true});
+ }
+}
+async function chooseLibrary(){
+ if(deckWork||deckTick||core?.workers.size||core?.portDownloads.size||core?.communityDownloads?.size)throw Error('Esperá a que terminen los trabajos antes de cambiar de biblioteca.');
+ const selection=await dialog.showOpenDialog(win,{title:'Elegir la carpeta de tu biblioteca',properties:['openDirectory','createDirectory']});
+ if(selection.canceled)return null;
+ const root=selection.filePaths[0];
+ ensureRoot(root);
+ core?.close();
+ initCore(root);
+ const pointer=path.join(app.getPath('userData'),'biblioteca.json');
+ fs.mkdirSync(path.dirname(pointer),{recursive:true});
+ fs.writeFileSync(pointer,JSON.stringify({root:core.root}));
+ if(!test)core.start('scan');
+ return core.settings();
+}
+function notifyLibrary(){if(win&&!win.isDestroyed())win.webContents.send('library-change');}
+function playbackKey(play){return 'gameSync:'+play.kind+':'+play.id;}
+function notifyGameStart(play){
+ const key=playbackKey(play);
+ activeWindowsGames.set(key,(activeWindowsGames.get(key)||0)+1);
+}
+function notifyGameExit(play){
+ const key=playbackKey(play),count=activeWindowsGames.get(key)||1;
+ if(count===1)activeWindowsGames.delete(key);else activeWindowsGames.set(key,count-1);
+ const alias=core&&getSetting(core.db,key,'');
+ if(alias){lastSaveSync.delete(alias);void pollDeck();}
+ if(win&&!win.isDestroyed())win.webContents.send('game-exit',play);
+}
+function initCore(root){
+ ensureRoot(root);
+ const library=core=new Core(root,{test,onChange:notifyLibrary,onGameStart:notifyGameStart,onGameExit:notifyGameExit});
+ const checker=portChecker=PortUpdates.createChecker();
+ if(test)library.seed();
+ const discover=()=>{
+  if(core!==library)return;
+  if(!test)library.seed();
+  else library.importPorts();
+  library.notify();
+  if(test)return;
+  const active=()=>core===library&&win&&!win.isDestroyed();
+  void checker.refreshAll(library.ports(),active).then(()=>{if(active())notifyLibrary();}).catch(console.error);
+  if(library.settings().autoScan)library.start('scan');
+ };
+ if(test)discover();
+ else if(win)setTimeout(discover,3500);
+ else app.once('browser-window-created',(_event,window)=>window.webContents.once('did-finish-load',()=>setTimeout(discover,3500)));
+}
+async function pickProgram(){const r=await dialog.showOpenDialog(win,{title:'Elegir un programa dentro de TodoJuegos',defaultPath:core.root,properties:['openFile'],filters:[{name:'Programas',extensions:['exe','cmd','bat','AppImage','sh']}]});if(r.canceled)return null;S.safePath(core.root,r.filePaths[0]);return r.filePaths[0];}
+async function deckTask(port,method,data){
+ if(deckWork)throw Error('Esperá a que termine la preparación o transferencia en curso.');
+ const library=core;
+ const report=event=>{if(win&&!win.isDestroyed())win.webContents.send('deck-progress',{id:port.id,...event});};
+ const task=Promise.resolve().then(async()=>{
+  if(method==='prepare')return DeckTransfer.prepare(library.root,port,report);
+  if(method==='send'){
+   const controller=new AbortController();
+   deckSend=controller;
+   const target=linkedDeck();
+   if(!target)throw Error('Vinculá Deck Library en la sección Steam Deck.');
+   return DeckLan.sendTo(library.root,port,target,report,controller.signal);
+  }
+  const destination=await dialog.showOpenDialog(win,{title:'Elegir unidad o carpeta de transferencia para Steam Deck',properties:['openDirectory','createDirectory']});
+  if(destination.canceled)return null;
+  const result=await DeckTransfer.exportOrbitals(library.root,port,destination.filePaths[0],report);
+  await shell.openPath(result.folder);
+  return result;
+ });
+ deckWork=task;
+ try{return await task;}finally{deckSend=null;deckWork=null;library.lastNotify=0;library.notify();}
+}
+const linkFile=()=>path.join(app.getPath('userData'),'deck-link.dat');
+function linkedDeck(){
+ try{return JSON.parse(safeStorage.decryptString(fs.readFileSync(linkFile())));}catch{return null;}
+}
+function saveDeck(target){
+ if(!safeStorage.isEncryptionAvailable())throw Error('Windows no pudo proteger el vínculo con la Deck.');
+ const file=linkFile(),stage=file+'.'+crypto.randomUUID()+'.tmp';
+ fs.writeFileSync(stage,safeStorage.encryptString(JSON.stringify(target)),{flag:'wx'});
+ try{fs.renameSync(stage,file);}finally{fs.rmSync(stage,{force:true});}
+}
+function deckLinkStatus(){
+ const target=linkedDeck();
+ return {address:target?target.host+':'+target.port:null,online:deckOnline,catalog:deckCatalog,result:deckResult,
+  offset:deckScopeOffset,query:deckScope,console:deckScopeConsole,consoles:deckConsoles,total:deckTotal,libraryTotal:deckLibraryTotal,workspace:deckWorkspaceReady,
+  received:deckReceived,folders:deckFolders,folderPaths:deckFolderPaths,folderLabels:deckFolderLabels,gameTransfer:deckGameCapable};
+}
+async function pollDeck(){
+ if(deckTick||deckWork||!core)return;
+ const target=linkedDeck();
+ if(!target)return;
+ deckTick=true;
+ const library=core;
+ try{
+  const search=deckSearch,offset=deckOffset,console=deckConsole;
+  deckCycle=DeckLan.exchange(target,'cycle',{catalog:DeckSync.catalog(library,desktopSearch),search,offset,console,result:deckResult||undefined},AbortSignal.timeout(12000));
+  const reply=await deckCycle;
+  deckCycle=null;
+  const current=linkedDeck();
+  if(target.host!==current?.host||target.port!==current.port||target.pin!==current.pin)return;
+  if(!deckOnline)lastSaveSync.clear();
+  deckOnline=true;
+  if(search===deckSearch&&offset===deckOffset&&console===deckConsole){
+   deckCatalog=reply.catalog||[];
+   deckScope=search;
+   deckScopeOffset=offset;
+   deckScopeConsole=console;
+   deckTotal=Number.isSafeInteger(reply.total)?reply.total:deckCatalog.length;
+  }
+  deckReceived=Array.isArray(reply.received)?reply.received:[];
+  deckFolders=Array.isArray(reply.folders)?reply.folders:[];
+  deckFolderPaths=reply.folderPaths||{};
+  deckFolderLabels=reply.folderLabels||{};
+  deckLibraryTotal=Number.isSafeInteger(reply.libraryTotal)?reply.libraryTotal:deckTotal;
+  deckWorkspaceReady=reply.workspace===true;
+  deckConsoles=Array.isArray(reply.consoles)?reply.consoles:[];
+  deckGameCapable=reply.gameTransfer===true;
+  const active=Array.isArray(reply.activeGames)?reply.activeGames:[];
+  for(const alias of deckActiveGames)if(!active.includes(alias))lastSaveSync.delete(alias);
+  deckActiveGames=active;
+  desktopSearch=typeof reply.search==='string'?reply.search.slice(0,100):'';
+  deckResult='';
+  for(const task of reply.jobs||[]){
+   try{
+    if(deckWork)await deckWork.catch(()=>{});
+    if(task.action==='game')await deckTask(library.port(task.id),'send');
+    else await syncDeck(task.kind,task.action,task.folder);
+    deckResult='Sincronización completada.';
+   }catch(error){deckResult=error.message;}
+  }
+  if(deckGameCapable)await syncLinkedGames(library,target,reply.saveRequests);
+ }catch{deckOnline=false;}
+ finally{deckCycle=null;deckTick=false;}
+}
+function automaticLinks(library,target){return getSetting(library.db,'deckAutoLinks:'+target.pin,{});}
+function localGameIsOpen(library,alias){
+ return [...activeWindowsGames.keys()].some(key=>getSetting(library.db,key,'')===alias);
+}
+async function syncLinkedGames(library,target,requests){
+ if(deckWork)return;
+ const links=automaticLinks(library,target),windows=SyncFolders.folders(library);
+ const valid=alias=>typeof alias==='string'&&Object.hasOwn(links,alias)&&Object.hasOwn(windows,alias)&&deckFolders.includes(alias)
+  &&!deckActiveGames.includes(alias)&&!localGameIsOpen(library,alias);
+ for(const request of Array.isArray(requests)?requests.slice(0,12):[]){
+  if(!/^[a-f0-9]{32}$/.test(request?.request||''))continue;
+  await withDeckWork(async peer=>{
+   let ok=false;
+   if(valid(request.folder)){
+    try{await DeckSync.sync(library,peer,'folder','merge',request.folder);ok=true;}
+    catch(error){deckResult=error.message;}
+    lastSaveSync.set(request.folder,Date.now());
+   }
+   await DeckLan.exchange(peer,'workspace',{action:'game-save-result',request:request.request,ok},AbortSignal.timeout(8000));
+  }).catch(()=>{});
+ }
+ const alias=Object.keys(links).find(key=>valid(key)&&Date.now()-(lastSaveSync.get(key)||0)>45000);
+ if(!alias||deckWork)return;
+ lastSaveSync.set(alias,Date.now());
+ try{await syncDeck('folder','merge',alias);}
+ catch(error){deckResult=error.message;}
+}
+async function withDeckWork(work){
+ const target=linkedDeck();
+ if(!target)throw Error('Vinculá primero Deck Library.');
+ if(deckWork)throw Error('Hay una transferencia en curso.');
+ const task=(async()=>{await deckCycle?.catch(()=>{});return work(target);})();
+ deckWork=task;
+ try{return await task;}finally{deckWork=null;}
+}
+function syncDeck(kind,direction,folder,file){
+ return withDeckWork(target=>DeckSync.sync(core,target,kind,direction,folder,file));
+}
+async function deckWorkspace(data){
+ if(data.action==='game-play'){
+  const folder=getSetting(core.db,deckGameSyncKey(data.id),'');
+  if(folder)await syncBeforeLaunch(folder,'Abrir en Steam Deck sin sincronizar');
+ }
+ const result=await withDeckWork(target=>DeckLan.exchange(target,'workspace',data,AbortSignal.timeout(20000)));
+ if(result.folders){deckFolderPaths=result.folders;deckFolders=Object.keys(result.folders).sort();}
+ if(data.action==='game-rename'||data.action==='game-favorite'){
+  deckCatalog=deckCatalog.map(game=>game.id===result.id?{...game,name:result.name,favorite:result.favorite}:game);
+  void pollDeck();
+ }
+ return result;
+}
+function gameSyncKey({portId,fileId}={}){
+ if(portId)return 'gameSync:port:'+core.port(portId).id;
+ if(fileId){
+  const file=core.file(fileId);
+  if(file.game&&file.category==='roms')return 'gameSync:rom:'+file.id;
+ }
+ return null;
+}
+function deckGameSyncKey(id){
+ const linked=linkedDeck();
+ if(!linked||typeof id!=='string'||!/^[a-f0-9]{20}$/.test(id))throw Error('Elegí un juego de la Steam Deck vinculada.');
+ return 'deckGameSync:'+linked.pin+':'+id;
+}
+function sentKey(target,id){return 'deckSent:'+target.pin+':'+id;}
+function gameIdentity(game){return game.type==='rom'?{fileId:game.localId}:{portId:game.localId};}
+function transferDestination(data){
+ if(data===null||data===undefined)return null;
+ if(typeof data.root!=='string'||typeof data.path!=='string'||data.root.length>40||data.path.length>1600)throw Error('Elegí una carpeta de Steam Deck.');
+ return {root:data.root,path:data.path,label:String(data.label||'').slice(0,1600)};
+}
+async function inspectGameTransfer(data){
+ const game=GameTransfer.plan(core,data);
+ const target=linkedDeck();
+ if(!target||!deckOnline||!deckGameCapable)throw Error('Conectá una versión actualizada de Deck Library para enviar juegos.');
+ const ext=path.extname(game.entry||'');
+ const remote=await deckWorkspace({action:'game-inspect',type:game.type,system:game.system,ext});
+ const saved=getSetting(core.db,'deckGameDestination:'+target.pin+':'+(game.type==='rom'?'rom':'port'),null);
+ const sent=getSetting(core.db,sentKey(target,game.id),null);
+ const warning=game.warning||(!remote.supported?'La Deck no reconoce esta consola o este formato. Podés copiar los archivos o buscar una versión compatible.':!remote.ready?'La consola o el formato son compatibles, pero falta detectar un emulador o núcleo en la Deck. El juego quedará en su biblioteca.':'');
+ return {id:game.id,title:game.title,type:game.type,files:game.paths.length,warning,requiresOverride:game.type==='files'||!remote.supported,saveHint:game.saveHint||'',
+  remoteSaveHint:remote.emulator==='mgba'&&remote.ready,defaultPath:remote.defaults[game.type],destination:saved,sent};
+}
+async function sendGame(data){
+ const library=core,game=GameTransfer.plan(library,data),destination=transferDestination(data.destination);
+ const report=event=>{if(win&&!win.isDestroyed())win.webContents.send('deck-progress',{id:game.id,...event});};
+ let controller;
+ try{
+  return await withDeckWork(async target=>{
+   if(!deckGameCapable)throw Error('Actualizá Deck Library en la Steam Deck.');
+   const ext=path.extname(game.entry||'');
+   const support=await DeckLan.exchange(target,'workspace',{action:'game-inspect',type:game.type,system:game.system,ext},AbortSignal.timeout(12000));
+   if((game.type==='files'||!support.supported)&&data.allowFiles!==true)throw Error('Confirmá el envío de archivos sin compatibilidad.');
+   controller=new AbortController();
+   deckSend=controller;
+   const result=await GameTransfer.send(library,target,game,{destination,save:null,allowFiles:data.allowFiles===true},controller.signal,report);
+   if(result.registered){
+    const previous=getSetting(library.db,sentKey(target,game.id),{});
+    setSetting(library.db,sentKey(target,game.id),{...previous,...result});
+   }
+   if(data.remember===true)setSetting(library.db,'deckGameDestination:'+target.pin+':'+(game.type==='rom'?'rom':'port'),destination);
+   return result;
+  });
+ }finally{if(deckSend===controller)deckSend=null;void pollDeck();}
+}
+async function bindGameSaves(data){
+ const library=core,game=GameTransfer.plan(library,data);
+ const place=transferDestination(data.place);
+ const mode=game.type==='rom'?(data.mode==='folder'?'folder':'game'):'port';
+ const selected=SyncFolders.checkedDirectory(library,data.local);
+ const result=await withDeckWork(async target=>{
+  const key=sentKey(target,game.id),sent=getSetting(library.db,key,null);
+  if(!sent?.registered)throw Error('Enviá el juego a Steam Deck antes de vincular sus partidas.');
+  const saved=await DeckLan.exchange(target,'workspace',{action:'game-saves',id:sent.id,selection:{place,mode}},AbortSignal.timeout(15000));
+  const alias='ds-'+game.id;
+  if(saved.alias!==alias)throw Error('Deck Library no confirmó el vínculo de partidas.');
+  const scope=mode==='game'?{mode,stem:game.stem}:{mode};
+  scope.title=game.title;
+  SyncFolders.register(library,alias,selected,scope);
+  setSetting(library.db,gameSyncKey(gameIdentity(game)),alias);
+  setSetting(library.db,deckGameSyncKey(sent.id),alias);
+  setSetting(library.db,'deckAutoLinks:'+target.pin,{...automaticLinks(library,target),[alias]:sent.id});
+  setSetting(library.db,key,{...sent,save:{alias,local:selected,path:saved.path}});
+  deckFolderPaths=saved.folders;
+  deckFolders=Object.keys(saved.folders).sort();
+  lastSaveSync.delete(alias);
+  return {alias,local:selected,path:saved.path};
+ });
+ void pollDeck();
+ return result;
+}
+async function beforeDeckLaunch(data){
+ const key=gameSyncKey(data),folder=key&&getSetting(core.db,key,'');
+ if(folder)await syncBeforeLaunch(folder,'Jugar sin sincronizar');
+}
+async function syncBeforeLaunch(folder,alternate){
+ try{await syncDeck('folder','merge',folder);}
+ catch(error){
+  const {response}=await dialog.showMessageBox(win,{type:'warning',title:'Steam Deck',message:'No se pudieron sincronizar las partidas y los ajustes.',
+   detail:error.message,buttons:['Cancelar',alternate],defaultId:0,cancelId:0});
+  if(response!==1)throw Error('Inicio cancelado.');
+ }
+}
+async function sendDeckFolder(){
+ const target=linkedDeck();
+ if(!target||!deckOnline)throw Error('Conectá Deck Library para enviar la carpeta.');
+ if(deckWork)throw Error('Hay una transferencia en curso.');
+ const library=core;
+ const choice=await dialog.showOpenDialog(win,{title:'Elegir carpeta para enviar a Steam Deck',defaultPath:library.root,properties:['openDirectory']});
+ if(choice.canceled)return null;
+ if(deckWork||core!==library||linkedDeck()?.pin!==target.pin)throw Error('La conexión cambió. Volvé a elegir la carpeta.');
+ const controller=new AbortController();
+ const task=(async()=>{await deckCycle?.catch(()=>{});return FolderSend.send(library,target,choice.filePaths[0],controller.signal);})();
+ deckSend=controller;
+ deckWork=deckFolderWork=task;
+ try{return await task;}finally{deckSend=null;deckWork=deckFolderWork=null;void pollDeck();}
+}
+function external(url){const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)throw Error('Sólo se abren sitios HTTPS.');return shell.openExternal(u.href);}
+async function previewBiosExport(library,id){
+ const selection=await BiosExport.plan(library.root,id);
+ biosExportPlans.set(library,{id,selection,at:Date.now()});
+ return BiosExport.summary(selection);
+}
+async function exportBios(id){
+ const library=core;
+ const recent=biosExportPlans.get(library);
+ const selection=recent?.id===id&&Date.now()-recent.at<120000?recent.selection:await BiosExport.plan(library.root,id);
+ if(!selection.entries.length)throw Error('No hay BIOS locales verificadas para ese destino.');
+ if(core!==library)throw Error('La biblioteca cambió. Volvé a abrir Exportar BIOS.');
+ const result=await dialog.showSaveDialog(win,{
+  title:'Exportar BIOS para '+selection.profile.label,
+  defaultPath:'deckstop-bios-'+id+'.zip',
+  filters:[{name:'Archivo ZIP',extensions:['zip']}]
+ });
+ if(result.canceled)return null;
+ if(core!==library)throw Error('La biblioteca cambió. Volvé a abrir Exportar BIOS.');
+ if(fs.existsSync(result.filePath))throw Error('Ya existe un archivo con ese nombre. Elegí otro nombre para guardar el ZIP.');
+ const saved=await BiosExport.write(library.root,result.filePath,selection);
+ if(core===library)library.audit('exportacion','BIOS exportadas para '+selection.profile.label,{files:saved.files,path:saved.path});
+ return saved;
+}
+const handlers={
+ biosTargets:()=>BiosExport.targets(),biosExportPreview:d=>previewBiosExport(core,d?.target),exportBios:d=>exportBios(d?.target),
+ libraryInfo:()=>({root:core?.root||null}),
+ recentGames:()=>core.recentGames(),
+ viewPreferences:()=>core.viewPreferences(),saveViewPreference:d=>core.saveViewPreference(d),gameVariants:d=>core.gameVariants(d.id),
+ focusDevices:()=>Focus.devices(core),focusStart:async d=>{await beforeDeckLaunch(d);return Focus.start(core,d);},focusStatus:()=>Focus.status(),focusStop:()=>Focus.stop(),
+ communityCatalog:d=>Community.browse(core,d),refreshCommunity:d=>Community.refresh(core,d),communityDetails:d=>Community.details(core,d),installCatalogAsset:d=>Community.installAsset(core,d),useful:()=>Community.utilities(core),
+ summary:()=>core.summary({includeDuplicates:false}),duplicateStats:()=>core.duplicateStats(),coverStats:()=>core.coverStats(),coverInfo:d=>core.coverInfo(d.target),coverScan:d=>core.start('covers',d||{}),resetCover:d=>core.resetCover(d.target),setCover:async d=>{core.coverInfo(d.target);const r=await dialog.showOpenDialog(win,{title:'Elegir portada',properties:['openFile'],filters:[{name:'Portadas',extensions:['png','jpg','jpeg','webp']}]});if(r.canceled)return null;return core.setCover(d.target,r.filePaths[0]);},settings:()=>core.settings(),saveSettings:d=>core.saveSettings(d),files:d=>core.files(d),favorite:d=>core.favorite(d.id,d.value),
+ scan:()=>core.start('scan'),hash:d=>core.start('hash',d?.scope||'roms'),jobs:()=>core.jobs(),controlJob:d=>core.controlJob(d.id,d.action),
+ duplicates:()=>core.duplicates(),quarantine:d=>core.quarantine(d.ids),deleteDuplicates:d=>core.deleteDuplicates(d.ids,d.confirmation),activity:d=>core.activity(d?.limit),undo:d=>core.undoImport(d.id),
+ launchers:()=>core.launchers(),discoverEmulators:()=>core.discoverEmulators(),pickProgram,registerLauncher:d=>core.registerLauncher(d),launch:async d=>{await beforeDeckLaunch(d);return core.launch(d);},assignEmulator:d=>core.assignEmulator(d.platform,d.id),
+ ports:()=>core.ports().map(p=>{
+  const installed=PortUpdates.local(core.root,p);
+  const release=portChecker.cached(p,installed);
+  const updateAvailable=installed.windows!==false&&PortUpdates.windowsUpdateAvailable(release);
+  return {...p,version:installed.orbitals?installed.runtime:p.version,updateAvailable};
+ }),
+ portLocalVersion:d=>{
+  const port=core.port(d.id);
+  const installed=PortUpdates.local(core.root,port);
+  return {...installed,release:portChecker.cached(port,installed)};
+ },
+ checkPortUpdate:d=>portChecker.check(core.root,core.port(d.id)),
+ deckTransferStatus:d=>DeckTransfer.status(core.root,core.port(d.id)),
+ prepareDeckTransfer:d=>deckTask(core.port(d.id),'prepare'),
+ exportDeckTransfer:d=>deckTask(core.port(d.id),'export'),
+ sendDeckTransfer:d=>deckTask(core.port(d.id),'send',d),
+ cancelDeckSend:()=>{if(deckWork!==deckFolderWork)deckSend?.abort(Error('Envío cancelado. Podés retomarlo desde el archivo parcial.'));return true;},
+ cancelDeckGameSend:()=>{if(deckWork!==deckFolderWork)deckSend?.abort(Error('Envío de juego cancelado.'));return true;},
+ sendDeckFolder,
+ cancelDeckFolder:()=>{if(deckWork===deckFolderWork)deckSend?.abort(Error('Envío de carpeta cancelado.'));return true;},
+ deckLinkStatus,
+ searchDeck:data=>{deckSearch=String(data.search||'').slice(0,100);deckConsole=String(data.console||'').slice(0,100);deckOffset=Math.max(0,Math.min(Number.isSafeInteger(data.offset)?data.offset:0,1000000));void pollDeck();},
+ deckWorkspace,
+ deckGameTransferInfo:inspectGameTransfer,
+ sendGameToDeck:sendGame,
+ bindDeckGameSaves:bindGameSaves,
+ pickDeckGameSaves:async()=>{
+  const choice=await dialog.showOpenDialog(win,{title:'Elegir la carpeta de guardados en Windows',properties:['openDirectory']});
+  return choice.canceled?null:SyncFolders.checkedDirectory(core,choice.filePaths[0]);
+ },
+ localDeckCatalog:data=>Workspace.localCatalog(core,data),
+ localDeckGame:data=>data.kind==='port'?core.port(data.id):core.file(data.id),
+ deckGameSync:data=>{
+  const key=deckGameSyncKey(data.id);
+  const pc=SyncFolders.folders(core);
+  return {folder:getSetting(core.db,key,''),options:deckFolders.filter(folder=>Object.hasOwn(pc,folder))};
+ },
+ setDeckGameSync:data=>{
+  const key=deckGameSyncKey(data.id),folder=data.folder===''?'':SyncFolders.label(data.folder);
+  if(folder&&(!deckFolders.includes(folder)||!Object.hasOwn(SyncFolders.folders(core),folder)))throw Error('Elegí una carpeta vinculada en ambos equipos.');
+  setSetting(core.db,key,folder);return folder;
+ },
+ inspectDeckFolder:data=>data.side==='pc'?Workspace.inspect(core,null,data):withDeckWork(target=>Workspace.inspect(core,target,data)),
+ deckConfigRead:data=>data.side==='pc'?Workspace.config(core,null,data):withDeckWork(target=>Workspace.config(core,target,data)),
+ deckConfigSave:data=>{
+  if(data.side==='deck')return withDeckWork(target=>Workspace.config(core,target,data,true));
+  if(deckWork)throw Error('Esperá a que termine la transferencia.');
+  return Workspace.config(core,null,data,true);
+ },
+ deckFileCopy:async data=>{
+  if(!SyncFolders.valid(data.file))throw Error('Elegí un archivo de la carpeta.');
+  const choice=await dialog.showSaveDialog(win,{title:'Guardar una copia en esta PC',defaultPath:path.basename(data.file)});
+  if(choice.canceled)return null;
+  const dest=choice.filePath,protect=core.settings().protectedPaths;
+  if(S.protectedPath(dest,protect,core.root)||S.inside(core.stateDir,dest)||fs.existsSync(dest))throw Error('Elegí un archivo nuevo en una carpeta accesible.');
+  const parent=path.dirname(dest);
+  if(fs.realpathSync(parent).toLowerCase()!==parent.toLowerCase())throw Error('Elegí una carpeta de destino sin enlaces.');
+  const dataCopy=data.side==='pc'?await Workspace.fileCopy(core,null,data):await withDeckWork(target=>Workspace.fileCopy(core,target,data));
+  await fs.promises.writeFile(dest,dataCopy,{flag:'wx'});
+  return path.basename(dest);
+ },
+ revealSyncFolder:data=>shell.openPath(SyncFolders.directory(core,data.folder)),
+ pairDeck:async data=>{if(!safeStorage.isEncryptionAvailable())throw Error('Windows no pudo proteger el vínculo.');saveDeck(await DeckLan.pair(data.address,data.code));await pollDeck();return deckLinkStatus();},
+ changeDeckAddress:data=>{if(deckWork)throw Error('Hay una transferencia en curso.');const target=linkedDeck();if(!target)throw Error('No hay una Deck vinculada.');const parsed=DeckLan.pairing(data.address,target.pin+'-000000000000');saveDeck({...target,host:parsed.host,port:parsed.port});deckOnline=false;void pollDeck();return deckLinkStatus();},
+ forgetDeck:async()=>{if(deckWork||deckTick)throw Error('Esperá a que termine la conexión.');const target=linkedDeck();if(target&&deckOnline)await DeckLan.exchange(target,'unlink',{},AbortSignal.timeout(8000));fs.rmSync(linkFile(),{force:true});deckOnline=false;deckCatalog=[];deckReceived=[];deckFolders=[];deckFolderPaths={};deckTotal=deckLibraryTotal=0;deckWorkspaceReady=deckGameCapable=false;return deckLinkStatus();},
+ syncDeck:data=>syncDeck(data.kind,data.direction,data.folder,data.file),
+ syncFolders:()=>SyncFolders.folders(core),
+ syncFolderLabels:()=>SyncFolders.labels(core),
+ addSyncFolder:async data=>{const selection=await dialog.showOpenDialog(win,{title:'Elegir carpeta de partidas o configuraciones',defaultPath:core.root,properties:['openDirectory','createDirectory']});if(deckWork)throw Error('Hay una transferencia en curso.');return selection.canceled?null:SyncFolders.register(core,data.name,selection.filePaths[0]);},
+ removeSyncFolder:data=>{if(deckWork)throw Error('Hay una transferencia en curso.');return SyncFolders.forget(core,data.name);},
+ gameSyncFolder:data=>{const key=gameSyncKey(data);return key?getSetting(core.db,key,''):'';},
+ setGameSyncFolder:data=>{
+  const key=gameSyncKey(data),folder=data.folder===''?'':SyncFolders.label(data.folder);
+  if(!key||(folder&&!Object.hasOwn(SyncFolders.folders(core),folder)))throw Error('Elegí una carpeta registrada en Steam Deck.');
+  setSetting(core.db,key,folder);return folder;
+ },
+ openPortUpdater:d=>{
+  const port=core.port(d.id);
+  const launcher=core.db.prepare('SELECT path FROM launchers WHERE id=?').get(port.configuratorId||port.launcherId||'');
+  if(!PortUpdates.syncOrbitalsLauncher(core.root,port,launcher?.path))throw Error('El actualizador de Liftoff requiere el lanzador asociado por TodoJuegos.');
+  return core.launch({launcherId:port.configuratorId||port.launcherId},{trackGame:false});
+ },
+ portInstructions:d=>core.portInstructions(d.id),configurePort:d=>core.configurePort(d.id),linkRom:d=>core.linkRom(d.id,d.fileId),setPortLauncher:d=>core.setPortLauncher(d.id,d.path),
+ readConfig:d=>core.readConfig(d.id),saveConfig:d=>core.saveConfig(d.id,d.text,d.hash),verifyFile:d=>core.verifyFile(d.id),
+ quiver:d=>core.quiver(d),quiverDetail:d=>core.quiverDetail(d.slug),installPort:d=>core.installPort(d),
+ external:d=>external(d.url),reveal:d=>{const p=d.id?core.file(d.id).path:S.safePath(core.root,d.path);if(fs.statSync(p).isDirectory())return shell.openPath(p);shell.showItemInFolder(p);return true;},
+
+ pickImport:async()=>{const r=await dialog.showOpenDialog(win,{title:'Elegir archivos para mover a TodoJuegos',properties:['openFile','multiSelections']});if(r.canceled)return[];picked=new Set(r.filePaths);return r.filePaths;},
+ importPlan:d=>{if(!Array.isArray(d.sources)||d.sources.some(p=>!picked.has(p)))throw Error('Volvé a elegir los archivos con el selector.');const plan=core.importPlan(d.sources,d.category,d.platform);const id=crypto.randomUUID();plans.set(id,plan);return{id,files:plan};},
+ importExecute:d=>{const plan=plans.get(d.id);if(!plan)throw Error('La previsualización venció.');plans.delete(d.id);return core.startImport(plan);},
+ exportIndex:async()=>{const r=await dialog.showSaveDialog(win,{title:'Exportar inventario',defaultPath:path.join(core.root,'informes','inventario_todojuegos.json'),filters:[{name:'Inventario JSON',extensions:['json']}]});if(r.canceled)return null;const data=core.db.prepare('SELECT path,size,mtime,category,platform,sha256 FROM files WHERE quarantined=0 ORDER BY path').all();fs.writeFileSync(r.filePath,JSON.stringify({root:core.root,date:new Date().toISOString(),files:data},null,2));core.audit('exportacion','Inventario exportado',{path:r.filePath,files:data.length});return r.filePath;},
+ backupSettings:()=>{const p=path.join(core.stateDir,'respaldos','ajustes-'+Date.now()+'.json');fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify({settings:core.settings(),launchers:core.launchers(),ports:core.ports()},null,2));core.audit('respaldo','Ajustes respaldados',{path:p});return p;},
+ chooseRoot:chooseLibrary,appUpdateStatus:()=>appUpdateState,checkAppUpdate:async()=>{if(!autoUpdater||!app.isPackaged)return{...appUpdateState,status:'dev',error:'Disponible en la versión instalada de Deckstop.'};await autoUpdater.checkForUpdates();return appUpdateState;},installAppUpdate:()=>{if(autoUpdater&&appUpdateState.status==='downloaded'){autoUpdater.quitAndInstall(false,true);return true;}return false;},
+ minimize:()=>win.minimize(),maximize:()=>win.isMaximized()?win.unmaximize():win.maximize(),close:()=>win.close()
+};
+const crypto=require('node:crypto');
+ipcMain.handle('todojuegos',async(event,method,data)=>{if(!win||event.sender.id!==win.webContents.id||event.senderFrame!==win.webContents.mainFrame)return{ok:false,error:'Origen inválido.'};try{if(!Object.hasOwn(handlers,method))throw Error('Operación desconocida.');if(!core&&!['libraryInfo','chooseRoot','close','minimize','maximize'].includes(method))throw Error('Elegí una carpeta de biblioteca.');const result=await handlers[method](data);return{ok:true,data:result};}catch(e){return{ok:false,error:S.formatError(e)};}});
+app.whenReady().then(()=>{if(!test&&!app.requestSingleInstanceLock()){app.quit();return;}const root=findRoot();if(root)initCore(root);if(!test){setInterval(()=>void pollDeck(),5000).unref();setupAutoUpdater();}protocol.handle('todoart',async request=>{try{const id=new URL(request.url).pathname.slice(1);if(!/^[a-f0-9]{20}$/.test(id))return new Response('',{status:404});const p=core.artwork(id);if(!p)return new Response('',{status:404});S.safePath(core.root,p);return await net.fetch(pathToFileURL(p).href);}catch{return new Response('',{status:404});}});win=new BrowserWindow({width:1480,height:980,minWidth:1050,minHeight:700,show:false,backgroundColor:'#08090b',title:'Deckstop',frame:false,icon:path.join(__dirname,'../assets/icon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});win.setMenu(null);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{if(url!==win.webContents.getURL())e.preventDefault();});win.webContents.session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));win.once('ready-to-show',()=>{if(!process.argv.includes('--hidden'))win.show();});if(process.env.VITE_DEV_SERVER_URL)win.loadURL(process.env.VITE_DEV_SERVER_URL);else win.loadFile(path.join(__dirname,'../dist/index.html'));app.on('second-instance',()=>{if(win.isMinimized())win.restore();win.focus();});}).catch(e=>{console.error('No se pudo abrir TodoJuegos:',e);if(!test)dialog.showErrorBox('Deckstop',e.message);app.exit(1);});
+app.on('window-all-closed',()=>app.quit());app.on('before-quit',()=>{if(core){for(const w of core.workers.values())w.postMessage('cancel');for(const token of core.communityDownloads?.values()||[]){token.cancelled=true;token.controller.abort();}}});
+
+app.on('before-quit',event=>{if(Focus.status().active){event.preventDefault();void Focus.stop().finally(()=>app.quit());}});
