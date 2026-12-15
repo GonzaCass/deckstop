@@ -1830,3 +1830,20 @@
 .mirror-verdict.blocked { background: rgba(239,68,68,0.16); border: 1px solid rgba(248,113,113,0.45); color: #fecaca; font-weight: 600; }
 .mirror-progress { display: flex; flex-direction: column; gap: 6px; }
 .btn.small { padding: 4px 9px; font-size: 0.74rem; min-height: 28px; }
+
+
+/* Expanded Deckstop Left Sidebar Groups ("Desglose") */
+.sidebar { gap: 14px; overflow: hidden; }
+.sidebar-scroll-nav { display: flex !important; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto; padding-inline-end: 2px; }
+.sidebar-group { display: grid; gap: 2px; }
+.sidebar-group-title { padding: 4px 10px 3px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #94a3b8); opacity: 0.78; }
+.sidebar-scroll-nav .nav-item { min-block-size: 33px; padding: 5px 10px; font-size: 0.86rem; }
+.nav-item-label { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item-count { font-size: 0.7rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(255,255,255,0.08); color: var(--muted, #94a3b8); }
+.nav-item[aria-current="page"] .nav-item-count { background: rgba(56,189,248,0.2); color: var(--fg); }
+.nav-item[data-nav=emulators], .nav-item[data-nav=bios], .nav-item[data-nav="bios-export"] { --nav-color: var(--device-pc); }
+.nav-item[data-nav=files], .nav-item[data-nav=covers] { --nav-color: var(--device-config); }
+.nav-item[data-nav=duplicates], .nav-item[data-nav=space], .nav-item[data-nav=activity], .nav-item[data-nav=utilities] { --nav-color: var(--device-transfer); }
+@media (max-width: 900px) {
+  .sidebar-group-title, .nav-item-count { display: none; }
+}

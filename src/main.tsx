@@ -75,9 +75,36 @@ function PortCard({p}:A){
   </article>;
 }
 
-const NAV=[
-  ['home','Inicio',LayoutDashboard],['library','Juegos',LibraryBig],
-  ['ports','Ports',Gamepad2],['deck','Steam Deck',Monitor],['tools','Herramientas',Wrench]
+const NAV_GROUPS=[
+  {
+    title:'Biblioteca',
+    items:[
+      ['home','Inicio',LayoutDashboard],
+      ['library','Juegos',LibraryBig],
+      ['ports','Ports',Gamepad2],
+      ['deck','Steam Deck / Sync',Monitor],
+    ],
+  },
+  {
+    title:'Sistemas y archivos',
+    items:[
+      ['emulators','Emuladores',Terminal],
+      ['bios','BIOS y Sistemas',ShieldCheck],
+      ['bios-export','Exportar BIOS',Download],
+      ['files','Complementos',Layers3],
+      ['covers','Portadas',ImageIcon],
+    ],
+  },
+  {
+    title:'Mantenimiento',
+    items:[
+      ['duplicates','Duplicados',Copy],
+      ['space','Espacio',HardDrive],
+      ['activity','Actividad',Activity],
+      ['utilities','Recursos',ExternalLink],
+      ['tools','Herramientas',Wrench],
+    ],
+  },
 ] as const;
 const TOOLS=[
   ['emulators','Emuladores',Monitor,'Vinculá cada consola con su emulador.'],
@@ -176,7 +203,6 @@ function App(){
   useEffect(()=>{window.document.getElementById('main-content')?.scrollTo({top:0});},[nav]);
 
   const tool=TOOLS.find(([id])=>id===nav);
-  const activeSection=tool?'tools':nav;
   const active=summary?.jobs?.find((j:A)=>['activo','pausado'].includes(j.status));
   const searchable=['library','ports','files','covers','bios'].includes(nav);
   const context={setFocus,setDeckSend,nav,setNav:navigate,search,setSearch,preferences,setFilter,version,refresh,tell,act,busy,summary,setPort,setFile,setCover,setDocument,settings,setSettings};
@@ -194,11 +220,19 @@ function App(){
         <button className="brand" onClick={()=>navigate('home')} aria-label="Deckstop, inicio">
           <span className="brand-mark"><img src={appIcon} alt=""/></span><span>Deckstop</span>
         </button>
-        <nav aria-label="Navegación principal">
-          {NAV.map(([id,label,Icon])=><button key={id} type="button" className="nav-item"
-            data-nav={id} aria-label={label} aria-current={activeSection===id?'page':undefined} onClick={()=>navigate(id)}>
-            <Icon size={20} strokeWidth={1.7} aria-hidden="true"/><span>{label}</span>
-          </button>)}
+        <nav aria-label="Navegación principal" className="sidebar-scroll-nav">
+          {NAV_GROUPS.map(group=><div key={group.title} className="sidebar-group">
+            <div className="sidebar-group-title">{group.title}</div>
+            {group.items.map(([id,label,Icon])=>{
+              const badge=id==='library'&&summary?.games?number(summary.games):id==='ports'&&summary?.ports?number(summary.ports):'';
+              return <button key={id} type="button" className="nav-item"
+                data-nav={id} aria-label={label} aria-current={nav===id?'page':undefined} onClick={()=>navigate(id)}>
+                <Icon size={18} strokeWidth={1.7} aria-hidden="true"/>
+                <span className="nav-item-label">{label}</span>
+                {badge&&<span className="nav-item-count">{badge}</span>}
+              </button>;
+            })}
+          </div>)}
         </nav>
         <div className="sidebar-bottom">
           <button type="button" className="nav-item" aria-label="Ajustes" aria-current={nav==='settings'?'page':undefined} onClick={()=>navigate('settings')}>
