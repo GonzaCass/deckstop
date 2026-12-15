@@ -1,5 +1,5 @@
 import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type KeyboardEvent,type MouseEvent} from 'react';
-import {ArrowUpRight,BookOpen,ExternalLink,Gamepad2,Monitor,Play,RefreshCw,Send} from 'lucide-react';
+import {ArrowUpRight,BookOpen,ExternalLink,Gamepad2,Monitor,Play,RefreshCw,Send,TriangleAlert} from 'lucide-react';
 import {PlatformIcon} from './PlatformIcon';
 import {ConsoleSpineLogo} from './ConsoleSpineLogo';
 import {caseTheme,splitGameAndPort,type caseOrigin} from './port-case-theme';
@@ -18,6 +18,8 @@ export type ShelfItem = {
   origin?: ReturnType<typeof caseOrigin>;
   subtitle?: string;
   status?: string;
+  missingLabel?: string;
+  missingReason?: string;
   guideNote?: string;
   repoUrl?: string;
   updateAvailable?: boolean;
@@ -432,6 +434,7 @@ function CaseDisplay({item,openLabel,pull,onReturn}: {item: ShelfItem; openLabel
           :item.platform&&<span className="badge">{item.platform}</span>}
         {portName&&<span className="badge">Port: {portName}</span>}
         {item.updateAvailable&&<span className="badge amber"><RefreshCw size={12} aria-hidden="true"/> Actualización disponible</span>}
+        {item.missingLabel&&<span className="badge amber" title={item.missingReason||item.missingLabel}><TriangleAlert size={12} aria-hidden="true"/> {item.missingLabel}</span>}
         {item.status&&<span className="badge">{item.status}</span>}
       </div>
       <h2 id={heading}>{gameTitle}</h2>
