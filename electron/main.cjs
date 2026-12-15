@@ -29,6 +29,7 @@ const Workspace=require('./deck-workspace.cjs');
 const GameTransfer=require('./deck-game-transfer.cjs');
 const SyncFolders=require('./sync-folders.cjs');
 const FolderSend=require('./deck-folder-send.cjs');
+const MirrorSync=require('./deck-mirror-sync.cjs');
 const {getSetting,setSetting}=require('./db.cjs');
 const BiosExport=require('./bios-export.cjs');
 const biosExportPlans=new WeakMap();
@@ -41,6 +42,7 @@ let deckOffset=0,deckScopeOffset=0,deckScope='',deckTotal=0,deckReceived=[],deck
 let deckConsole='',deckScopeConsole='',deckConsoles=[];
 let deckCycle,deckLibraryTotal=0,deckWorkspaceReady=false,deckFolderPaths={};
 let deckGameCapable=false,deckActiveGames=[],deckFolderLabels={};
+let deckMirrorSyncCapable=false,deckStorage=[],deckEcosystem=null;
 const activeWindowsGames=new Map(),lastSaveSync=new Map();
 const test=process.argv.includes('--test-mode');
 function arg(name){const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]:null;}
@@ -58,6 +60,10 @@ function ensureRoot(root){
  for(const category of S.CATEGORIES){
   const folder=S.safePath(root,path.join(root,category),{write:true});
   fs.mkdirSync(folder,{recursive:true});
+ }
+ for(const sub of S.SYNC_SUBFOLDERS||[]){
+  const subFolder=S.safePath(root,path.join(root,'sync',sub),{write:true});
+  fs.mkdirSync(subFolder,{recursive:true});
  }
 }
 async function chooseLibrary(){
@@ -143,7 +149,8 @@ function deckLinkStatus(){
  const target=linkedDeck();
  return {address:target?target.host+':'+target.port:null,online:deckOnline,catalog:deckCatalog,result:deckResult,
   offset:deckScopeOffset,query:deckScope,console:deckScopeConsole,consoles:deckConsoles,total:deckTotal,libraryTotal:deckLibraryTotal,workspace:deckWorkspaceReady,
-  received:deckReceived,folders:deckFolders,folderPaths:deckFolderPaths,folderLabels:deckFolderLabels,gameTransfer:deckGameCapable};
+  received:deckReceived,folders:deckFolders,folderPaths:deckFolderPaths,folderLabels:deckFolderLabels,gameTransfer:deckGameCapable,
+  mirrorSync:deckMirrorSyncCapable,storage:deckStorage,ecosystem:deckEcosystem};
 }
 async function pollDeck(){
  if(deckTick||deckWork||!core)return;
@@ -175,6 +182,9 @@ async function pollDeck(){
   deckWorkspaceReady=reply.workspace===true;
   deckConsoles=Array.isArray(reply.consoles)?reply.consoles:[];
   deckGameCapable=reply.gameTransfer===true;
+  deckMirrorSyncCapable=reply.mirrorSync===true;
+  deckStorage=Array.isArray(reply.storage)?reply.storage:[];
+  deckEcosystem=reply.ecosystem&&typeof reply.ecosystem==='object'?reply.ecosystem:null;
   const active=Array.isArray(reply.activeGames)?reply.activeGames:[];
   for(const alias of deckActiveGames)if(!active.includes(alias))lastSaveSync.delete(alias);
   deckActiveGames=active;
@@ -404,6 +414,29 @@ const handlers={
  cancelDeckGameSend:()=>{if(deckWork!==deckFolderWork)deckSend?.abort(Error('Envío de juego cancelado.'));return true;},
  sendDeckFolder,
  cancelDeckFolder:()=>{if(deckWork===deckFolderWork)deckSend?.abort(Error('Envío de carpeta cancelado.'));return true;},
+ mirrorOverview:()=>MirrorSync.localMirrorOverview(core),
+ mirrorSyncPlan:data=>{
+  const target=linkedDeck();
+  if(!target||!deckOnline)return MirrorSync.planMirrorSync(core,null,data||{});
+  return MirrorSync.planMirrorSync(core,target,data||{});
+ },
+ mirrorSyncRun:async data=>{
+  let controller;
+  try{
+   return await withDeckWork(async target=>{
+    if(!deckOnline)throw Error('Conectá la Steam Deck para iniciar la sincronización.');
+    controller=new AbortController();
+    deckSend=controller;
+    const report=event=>{if(win&&!win.isDestroyed())win.webContents.send('deck-progress',{id:'mirror-sync',...event});};
+    return await MirrorSync.executeMirrorSync(core,target,data||{},report,controller.signal);
+   });
+  }finally{if(deckSend===controller)deckSend=null;void pollDeck();}
+ },
+ cancelMirrorSync:()=>{deckSend?.abort(Error('Sincronización cancelada.'));return true;},
+ pickMirrorSourceFolder:async()=>{
+  const r=await dialog.showOpenDialog(win,{title:'Elegir carpeta local para enviar a Steam Deck',defaultPath:core.root,properties:['openDirectory']});
+  return r.canceled?null:r.filePaths[0];
+ },
  deckLinkStatus,
  searchDeck:data=>{deckSearch=String(data.search||'').slice(0,100);deckConsole=String(data.console||'').slice(0,100);deckOffset=Math.max(0,Math.min(Number.isSafeInteger(data.offset)?data.offset:0,1000000));void pollDeck();},
  deckWorkspace,
@@ -448,7 +481,7 @@ const handlers={
  revealSyncFolder:data=>shell.openPath(SyncFolders.directory(core,data.folder)),
  pairDeck:async data=>{if(!safeStorage.isEncryptionAvailable())throw Error('Windows no pudo proteger el vínculo.');saveDeck(await DeckLan.pair(data.address,data.code));await pollDeck();return deckLinkStatus();},
  changeDeckAddress:data=>{if(deckWork)throw Error('Hay una transferencia en curso.');const target=linkedDeck();if(!target)throw Error('No hay una Deck vinculada.');const parsed=DeckLan.pairing(data.address,target.pin+'-000000000000');saveDeck({...target,host:parsed.host,port:parsed.port});deckOnline=false;void pollDeck();return deckLinkStatus();},
- forgetDeck:async()=>{if(deckWork||deckTick)throw Error('Esperá a que termine la conexión.');const target=linkedDeck();if(target&&deckOnline)await DeckLan.exchange(target,'unlink',{},AbortSignal.timeout(8000));fs.rmSync(linkFile(),{force:true});deckOnline=false;deckCatalog=[];deckReceived=[];deckFolders=[];deckFolderPaths={};deckTotal=deckLibraryTotal=0;deckWorkspaceReady=deckGameCapable=false;return deckLinkStatus();},
+ forgetDeck:async()=>{if(deckWork||deckTick)throw Error('Esperá a que termine la conexión.');const target=linkedDeck();if(target&&deckOnline)await DeckLan.exchange(target,'unlink',{},AbortSignal.timeout(8000));fs.rmSync(linkFile(),{force:true});deckOnline=false;deckCatalog=[];deckReceived=[];deckFolders=[];deckFolderPaths={};deckTotal=deckLibraryTotal=0;deckWorkspaceReady=deckGameCapable=deckMirrorSyncCapable=false;deckStorage=[];deckEcosystem=null;return deckLinkStatus();},
  syncDeck:data=>syncDeck(data.kind,data.direction,data.folder,data.file),
  syncFolders:()=>SyncFolders.folders(core),
  syncFolderLabels:()=>SyncFolders.labels(core),

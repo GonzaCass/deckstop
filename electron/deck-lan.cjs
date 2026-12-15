@@ -40,12 +40,13 @@ function session(target) {
   return agent;
 }
 
-async function request(target, agent, command, {signal, json, file, offset, size, onBytes, game}={}) {
+async function request(target, agent, command, {signal, json, file, offset, size, onBytes, game, syncMeta}={}) {
   const payload=Buffer.from(JSON.stringify(json??{}));
   const headers={Authorization:'Bearer '+target.token,'Content-Type':file?'application/octet-stream':'application/json',
     'Content-Length':file?size-offset:payload.length};
   if(file)headers['X-Deck-Offset']=offset;
   if(game)headers['X-Deck-Game']=Buffer.from(JSON.stringify(game)).toString('base64url');
+  if(syncMeta)headers['X-Deck-Sync']=Buffer.from(JSON.stringify(syncMeta)).toString('base64url');
   let sent;
   const response=new Promise((resolve,reject)=>{
     const req=https.request({hostname:target.host,port:target.port,agent,path:'/v1/'+command,
@@ -132,4 +133,9 @@ async function uploadGame(target,game,file,size,signal,onBytes){
   try{return await request(target,agent,'game',{file,offset:0,size,signal,game,onBytes});}
   finally{agent.destroy();}
 }
-module.exports={send,sendTo,exchange,pair,pairing,uploadFolder,uploadGame};
+async function uploadSyncBundle(target,syncMeta,file,size,signal,onBytes){
+  const agent=session(target);
+  try{return await request(target,agent,'sync-bundle',{file,offset:0,size,signal,syncMeta,onBytes});}
+  finally{agent.destroy();}
+}
+module.exports={send,sendTo,exchange,pair,pairing,uploadFolder,uploadGame,uploadSyncBundle};

@@ -1,22 +1,26 @@
 import {useCallback,useEffect,useState} from 'react';
 import type {ComponentType,ReactNode} from 'react';
-import {ArrowLeftRight,ArrowRight,FolderDown,FolderUp,Gamepad2,HardDrive,Link2,Monitor,Save,Settings2,Unplug} from 'lucide-react';
+import {ArrowLeftRight,ArrowRight,FolderDown,FolderUp,Gamepad2,HardDrive,Layers,Link2,Monitor,Save,Settings2,Unplug} from 'lucide-react';
 import {api,number} from './api';
 import {DeckGames} from './DeckGames';
 import {DeckFiles} from './DeckFiles';
+import {DeckMirrorSync} from './DeckMirrorSync';
 
 export type DeckSide='pc'|'deck';
 export type DeckEntry={id:string;name:string;platform:string;kind:string;favorite?:boolean;art?:string;playable?:boolean};
+export type DeckStorageVolume={id:string;label:string;kind:string;mount:string;total_bytes:number;used_bytes:number;free_bytes:number;reserve_bytes:number;usable_bytes:number;used_percent:number;low_space:boolean};
+export type DeckEcosystem={os:string;sync_root:string;emudeck:{installed:boolean;root:string;roms:string;bios:string;saves:string};esde:{installed:boolean;root:string;theme:string};storage:DeckStorageVolume[];categories:Array<{id:string;label:string;path:string;origin:string;files:number;bytes:number}>;advanced_roots:Array<{id:string;label:string;path:string}>};
 export type DeckDevice={address:string|null;online:boolean;catalog:DeckEntry[];result:string;offset:number;query:string;total:number;libraryTotal:number;console:string;consoles:string[];
-  received:string[];folders:string[];folderPaths:Record<string,string>;folderLabels:Record<string,string>;workspace:boolean};
+  received:string[];folders:string[];folderPaths:Record<string,string>;folderLabels:Record<string,string>;workspace:boolean;mirrorSync?:boolean;storage?:DeckStorageVolume[];ecosystem?:DeckEcosystem|null};
 export type DeckModal=ComponentType<{title:string;subtitle?:string;onClose:()=>void;children:ReactNode;footer?:ReactNode;wide?:boolean}>;
 type Transfer={folder:string;files:number;skipped:number};
-const empty:DeckDevice={address:null,online:false,catalog:[],result:'',offset:0,query:'',total:0,libraryTotal:0,console:'',consoles:[],received:[],folders:[],folderPaths:{},folderLabels:{},workspace:false};
+const empty:DeckDevice={address:null,online:false,catalog:[],result:'',offset:0,query:'',total:0,libraryTotal:0,console:'',consoles:[],received:[],folders:[],folderPaths:{},folderLabels:{},workspace:false,mirrorSync:false,storage:[],ecosystem:null};
 const views=[
+  ['sync','Sincronizar',Layers],
   ['games','Juegos',Gamepad2],
   ['saves','Partidas',Save],
   ['settings','Ajustes',Settings2],
-  ['transfers','Transferencias',ArrowLeftRight],
+  ['transfers','Carpetas rápidas',ArrowLeftRight],
 ] as const;
 type View=typeof views[number][0];
 const count=(value:number,singular:string,plural:string)=>number(value)+' '+(value===1?singular:plural);
@@ -70,7 +74,7 @@ export function DeckLinkPanel({Modal,localRoot='',localGames,onOpen,onPlay,onSen
 }){
   const [device,setDevice,refreshDevice]=useDeckLink();
   const [side,setSide]=useState<DeckSide>('deck');
-  const [view,setView]=useState<View>('games');
+  const [view,setView]=useState<View>('sync');
   const [folders,setFolders]=useState<Record<string,string>>({});
   const [folderLabels,setFolderLabels]=useState<Record<string,string>>({});
   const [connection,setConnection]=useState(false);
@@ -130,6 +134,7 @@ export function DeckLinkPanel({Modal,localRoot='',localGames,onOpen,onPlay,onSen
     <nav aria-label={'Secciones de '+(side==='pc'?'esta PC':'Steam Deck')} className="deck-tabs">
       {views.map(([item,label,Icon])=><button key={item} type="button" data-section={item} aria-current={item===view?'page':undefined} onClick={()=>setView(item)}><Icon size={19} aria-hidden="true"/> {label}</button>)}
     </nav>
+    {view==='sync'&&<DeckMirrorSync device={device} onRefresh={()=>void refreshDevice().catch(()=>{})}/>}
     {view==='games'&&<DeckGames key={side} side={side} device={device} Modal={Modal} onOpen={onOpen} onPlay={onPlay} onSend={onSend} onRefresh={()=>void refreshDevice().catch(()=>{})}/>}
     {(view==='saves'||view==='settings')&&<DeckFiles key={side} side={side} kind={view==='saves'?'save':'config'} localFolders={folders} labels={{...device.folderLabels,...folderLabels}} device={device} Modal={Modal} refresh={refresh}/>}
     {view==='transfers'&&<section className="deck-panel panel" aria-labelledby="deck-transfer-heading">

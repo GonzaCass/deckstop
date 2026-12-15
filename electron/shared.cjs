@@ -1,5 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const CATEGORIES=['roms','ports','emuladores','bios','configuraciones','actualizaciones','dlc','texturas','themes','multimedia','sistemas','herramientas','instaladores','mods','partidas','por_revisar'];
+const CATEGORIES=['sync','roms','ports','emuladores','bios','configuraciones','actualizaciones','dlc','texturas','themes','multimedia','sistemas','herramientas','instaladores','mods','partidas','por_revisar'];
+const SYNC_SUBFOLDERS=['roms','partidas','bios','ports','configuraciones','mods','texturas','themes'];
 const ROM_EXT=new Set('.zip .7z .rar .iso .chd .cso .rvz .wbfs .wud .wux .wua .nup .apk .nsp .nsz .xci .xcz .3ds .cia .nds .z64 .v64 .n64 .gb .gbc .gba .nes .sfc .smc .md .gen .sms .gg .cue .pbp .m3u .gcm .cdi .gdi .d64 .adf .rom .pce .ngp .ngc .ws .wsc .bin .img .pkg .nro .tic'.split(' '));
 const CONFIG_EXT=new Set('.ini .cfg .toml .json .xml .yaml .yml .conf .txt .md .properties'.split(' '));
 const PLATFORM_NAMES={psx:'PlayStation',ps2:'PlayStation 2',ps3:'PlayStation 3',ps4:'PlayStation 4',android:'Android',switch2:'Nintendo Switch 2',switch:'Nintendo Switch',wii:'Nintendo Wii',wiiu:'Nintendo Wii U',gamecube:'Nintendo GameCube',n64:'Nintendo 64',snes:'Super Nintendo',nes:'NES',gba:'Game Boy Advance',gb:'Game Boy',gbc:'Game Boy Color',nds:'Nintendo DS','3ds':'Nintendo 3DS',mame:'Arcade · MAME',neogeo:'Neo Geo',naomi:'Sega Naomi',atomiswave:'Atomiswave',dreamcast:'Dreamcast',megadrive:'Mega Drive',mastersystem:'Master System',psp:'PSP',pc:'PC'};
@@ -19,4 +20,4 @@ function stableId(p){return crypto.createHash('sha1').update(p.toLowerCase()).di
 function formatError(e){return e instanceof Error?e.message:String(e);}
 async function hashFile(p,onChunk,signal){const h=crypto.createHash('sha256');for await(const b of fs.createReadStream(p,{highWaterMark:4*1024*1024})){if(signal?.cancelled)throw Error('Cancelado');while(signal?.paused)await new Promise(r=>setTimeout(r,150));h.update(b);onChunk?.(b.length);}return h.digest('hex');}
 function parseArgs(s){const out=[];let v='',quote='',started=false;for(const c of String(s||'')){if((c==='"'||c==="'")&&(!quote||quote===c)){quote=quote?'':c;started=true;}else if(/\s/.test(c)&&!quote){if(started){out.push(v);v='';started=false;}}else{v+=c;started=true;}}if(quote)throw Error('Hay comillas sin cerrar en los argumentos.');if(started)out.push(v);return out;}
-module.exports={CATEGORIES,ROM_EXT,CONFIG_EXT,PLATFORM_NAMES,inside,protectedPath,safePath,category,title,isGame,stableId,formatError,hashFile,parseArgs};
+module.exports={CATEGORIES,SYNC_SUBFOLDERS,ROM_EXT,CONFIG_EXT,PLATFORM_NAMES,inside,protectedPath,safePath,category,title,isGame,stableId,formatError,hashFile,parseArgs};
