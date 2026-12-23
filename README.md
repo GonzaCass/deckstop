@@ -10,7 +10,7 @@ Deckstop reúne tus juegos de consola y ports en Windows. Encuentra los que ya t
 
 ## Primeros pasos
 
-1. Descargá `Deckstop.exe` de [Releases](https://github.com/GonzaCass/deckstop/releases/latest) y abrilo en Windows x64. No se instala.
+1. Descargá `Deckstop.exe` de [Releases](https://github.com/GonzaCass/deckstop/releases/latest) y abrilo en Windows x64. No se instala y se actualiza solo.
 2. Elegí la carpeta donde guardás tus juegos, como esté. Deckstop los busca y no mueve ni cambia ningún archivo.
 3. Entrá en **Mis juegos** y tocá **Jugar**. Si aparece **Elegir emulador**, tocalo para indicar con qué programa se abre esa consola.
 

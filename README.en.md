@@ -12,7 +12,7 @@ The interface is in Spanish. This guide gives each name with its translation.
 
 ## Getting started
 
-1. Download `Deckstop.exe` from [Releases](https://github.com/GonzaCass/deckstop/releases/latest) and open it on Windows x64. There is nothing to install.
+1. Download `Deckstop.exe` from [Releases](https://github.com/GonzaCass/deckstop/releases/latest) and open it on Windows x64. There is nothing to install, and it updates itself.
 2. Choose the folder where you keep your games, however it is organized. Deckstop searches it and does not move or change any file.
 3. Open **Mis juegos** (My games) and press **Jugar** (Play). If you see **Elegir emulador** (Choose emulator), press it to set the program that opens that console.
 

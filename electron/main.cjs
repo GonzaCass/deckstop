@@ -1,24 +1,37 @@
 const {app,BrowserWindow,ipcMain,dialog,shell,protocol,net,safeStorage}=require('electron');
-let autoUpdater=null;
-try{autoUpdater=require('electron-updater').autoUpdater;}catch{}
 let appUpdateState={status:'idle',version:app.getVersion(),nextVersion:null,progress:0,error:''};
 function sendAppUpdate(patch){appUpdateState={...appUpdateState,...patch};if(win&&!win.isDestroyed())win.webContents.send('app-update',appUpdateState);}
-function setupAutoUpdater(){
- if(!autoUpdater||test||!app.isPackaged)return;
- try{
-  const yml=path.join(process.resourcesPath,'app-update.yml');
-  if(!fs.existsSync(yml)||!/^\s*provider\s*:/m.test(fs.readFileSync(yml,'utf8')))return;
- }catch{return;}
- autoUpdater.autoDownload=true;
- autoUpdater.autoInstallOnAppQuit=true;
- autoUpdater.on('checking-for-update',()=>sendAppUpdate({status:'checking',error:''}));
- autoUpdater.on('update-available',info=>sendAppUpdate({status:'available',nextVersion:info?.version||null,error:''}));
- autoUpdater.on('update-not-available',()=>sendAppUpdate({status:'up-to-date',error:''}));
- autoUpdater.on('download-progress',p=>sendAppUpdate({status:'downloading',progress:Math.round(p?.percent||0)}));
- autoUpdater.on('update-downloaded',info=>sendAppUpdate({status:'downloaded',nextVersion:info?.version||null,progress:100}));
- autoUpdater.on('error',err=>sendAppUpdate({status:'error',error:err?.message||'No se pudo consultar la actualización.'}));
- setTimeout(()=>{void autoUpdater.checkForUpdates().catch(()=>{});},6000).unref();
+const AppUpdate=require('./app-update.cjs');
+// Set by the portable .exe: the file the person opens. Without it there is nothing to replace.
+const portableExe=process.env.PORTABLE_EXECUTABLE_FILE||'';
+let updateReady=null,updateRestart=false,updateBusy=null;
+const updateFolder=()=>path.join(app.getPath('userData'),'actualizacion');
+const canUpdate=()=>app.isPackaged&&!test&&Boolean(portableExe);
+/** Look for a newer version. `wanted` is a person asking: then it is downloaded even with automatic updates off. */
+function checkAppUpdate(wanted){
+ if(!canUpdate())return Promise.resolve({...appUpdateState,status:'dev'});
+ return updateBusy??=(async()=>{
+  try{
+   if(!updateReady)sendAppUpdate({status:'checking',error:''});
+   const version=await AppUpdate.latest();
+   if(!AppUpdate.isNewer(version,updateReady?.version||app.getVersion())){if(!updateReady)sendAppUpdate({status:'up-to-date'});return appUpdateState;}
+   if(!wanted&&core&&core.settings().autoUpdate===false){sendAppUpdate({status:'available',nextVersion:version});return appUpdateState;}
+   if(!AppUpdate.canReplace(portableExe))throw Error('Windows no deja cambiar archivos en la carpeta de Deckstop. Mové Deckstop.exe a otra carpeta, por ejemplo Documentos.');
+   sendAppUpdate({status:'downloading',nextVersion:version,progress:0});
+   const {file}=await AppUpdate.download(version,updateFolder(),{progress:progress=>sendAppUpdate({status:'downloading',progress})});
+   updateReady={version,file};sendAppUpdate({status:'downloaded',nextVersion:version,progress:100});
+  }catch(error){if(!updateReady)sendAppUpdate({status:'error',error:error.name==='TimeoutError'||error.message==='fetch failed'?'No se pudo conectar con GitHub.':error.message});}
+  return appUpdateState;
+ })().finally(()=>{updateBusy=null;});
 }
+function setupAutoUpdater(){
+ if(!canUpdate())return;
+ AppUpdate.clean(updateFolder(),portableExe,app.getVersion());
+ setTimeout(()=>void checkAppUpdate(false),6000).unref();
+ setInterval(()=>void checkAppUpdate(false),6*60*60*1000).unref();
+}
+// The new version replaces this one as soon as it has closed.
+app.on('will-quit',()=>{if(updateReady&&canUpdate())AppUpdate.start(updateReady.file,['--replace-app='+AppUpdate.encode([portableExe,updateRestart?'open':'',...process.argv.slice(1)])]);});
 const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {Core}=require('./core.cjs');const Community=require('./community.cjs');const Focus=require('./focus.cjs');const S=require('./shared.cjs');
 const PortUpdates=require('./port-updates.cjs');
@@ -33,7 +46,8 @@ const MirrorSync=require('./deck-mirror-sync.cjs');
 const {getSetting,setSetting}=require('./db.cjs');
 const BiosExport=require('./bios-export.cjs');
 const biosExportPlans=new WeakMap();
-app.setPath('userData',app.commandLine.getSwitchValue('user-data-dir')||path.join(app.getPath('appData'),'todojuegos-manager'));
+const replaceApp=process.argv.find(value=>value.startsWith('--replace-app='));
+app.setPath('userData',replaceApp?path.join(app.getPath('temp'),'deckstop-actualizacion'):app.commandLine.getSwitchValue('user-data-dir')||path.join(app.getPath('appData'),'todojuegos-manager'));
 app.setName('Deckstop');
 protocol.registerSchemesAsPrivileged([{scheme:'todoart',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 let win,core,portChecker,deckWork,deckSend,deckFolderWork;let picked=new Set(),plans=new Map();
@@ -525,12 +539,26 @@ const handlers={
  findDeck:()=>require('./deck-find.cjs').find(),
  chooseRoot:chooseLibrary,setPlatform:d=>core.setPlatform(d),removeGameFolder:d=>core.removeFolder(d.folder),
  addGameFolder:async()=>{const r=await dialog.showOpenDialog(win,{title:'Agregar otra carpeta con juegos',properties:['openDirectory']});return r.canceled?null:core.addFolder(r.filePaths[0]);},
- appUpdateStatus:()=>appUpdateState,checkAppUpdate:async()=>{if(!autoUpdater||!app.isPackaged)return{...appUpdateState,status:'dev',error:'Disponible en la versión instalada de Deckstop.'};await autoUpdater.checkForUpdates();return appUpdateState;},installAppUpdate:()=>{if(autoUpdater&&appUpdateState.status==='downloaded'){autoUpdater.quitAndInstall(false,true);return true;}return false;},
+ appUpdateStatus:()=>appUpdateState,checkAppUpdate:()=>checkAppUpdate(true),installAppUpdate:()=>{if(!updateReady)return false;updateRestart=true;setTimeout(()=>app.quit(),150);return true;},
  minimize:()=>win.minimize(),maximize:()=>win.isMaximized()?win.unmaximize():win.maximize(),close:()=>win.close()
 };
 const crypto=require('node:crypto');
 ipcMain.handle('todojuegos',async(event,method,data)=>{if(!win||event.sender.id!==win.webContents.id||event.senderFrame!==win.webContents.mainFrame)return{ok:false,error:'Origen inválido.'};try{if(!Object.hasOwn(handlers,method))throw Error('Operación desconocida.');if(!core&&!['libraryInfo','chooseRoot','close','minimize','maximize'].includes(method))throw Error('Elegí una carpeta de biblioteca.');const result=await handlers[method](data);return{ok:true,data:result};}catch(e){return{ok:false,error:S.formatError(e)};}});
-app.whenReady().then(()=>{if(!test&&!app.requestSingleInstanceLock()){app.quit();return;}const root=findRoot();if(root)initCore(root);if(!test){setInterval(()=>void pollDeck(),5000).unref();setupAutoUpdater();}protocol.handle('todoart',async request=>{try{const id=new URL(request.url).pathname.slice(1);if(!/^[a-f0-9]{20}$/.test(id))return new Response('',{status:404});const p=core.artwork(id);if(!p)return new Response('',{status:404});S.safePath(core.root,p);return await net.fetch(pathToFileURL(p).href);}catch{return new Response('',{status:404});}});win=new BrowserWindow({width:1480,height:980,minWidth:1050,minHeight:700,show:false,backgroundColor:'#08090b',title:'Deckstop',frame:false,icon:path.join(__dirname,'../assets/icon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});win.setMenu(null);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{if(url!==win.webContents.getURL())e.preventDefault();});win.webContents.session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));win.once('ready-to-show',()=>{if(!process.argv.includes('--hidden'))win.show();});if(process.env.VITE_DEV_SERVER_URL)win.loadURL(process.env.VITE_DEV_SERVER_URL);else win.loadFile(path.join(__dirname,'../dist/index.html'));app.on('second-instance',()=>{if(win.isMinimized())win.restore();win.focus();});}).catch(e=>{console.error('No se pudo abrir TodoJuegos:',e);if(!test)dialog.showErrorBox('Deckstop',e.message);app.exit(1);});
+/** Started by the version that is closing: take its place, open it again if asked, and end without a window. */
+async function replaceAndQuit(){
+ let target='';
+ try{
+  const [file,reopen,...args]=AppUpdate.decode(replaceApp.slice('--replace-app='.length));target=file;
+  if(!portableExe)throw Error('Falta el archivo de la versión nueva.');
+  let failure=null;
+  try{await AppUpdate.replace(portableExe,target);}catch(error){failure=error;}
+  if(failure&&reopen)dialog.showErrorBox('Deckstop','No se pudo instalar la versión nueva. Se abre la que tenías.\n\n'+failure.message);
+  if(reopen)AppUpdate.start(target,args);
+ }catch(error){console.error('No se pudo actualizar Deckstop:',error);}
+ app.exit(0);
+}
+if(replaceApp)app.whenReady().then(replaceAndQuit);
+else app.whenReady().then(()=>{if(!test&&!app.requestSingleInstanceLock()){app.quit();return;}const root=findRoot();if(root)initCore(root);if(!test){setInterval(()=>void pollDeck(),5000).unref();setupAutoUpdater();}protocol.handle('todoart',async request=>{try{const id=new URL(request.url).pathname.slice(1);if(!/^[a-f0-9]{20}$/.test(id))return new Response('',{status:404});const p=core.artwork(id);if(!p)return new Response('',{status:404});S.safePath(core.root,p);return await net.fetch(pathToFileURL(p).href);}catch{return new Response('',{status:404});}});win=new BrowserWindow({width:1480,height:980,minWidth:1050,minHeight:700,show:false,backgroundColor:'#08090b',title:'Deckstop',frame:false,icon:path.join(__dirname,'../assets/icon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});win.setMenu(null);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{if(url!==win.webContents.getURL())e.preventDefault();});win.webContents.session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));win.once('ready-to-show',()=>{if(!process.argv.includes('--hidden'))win.show();});if(process.env.VITE_DEV_SERVER_URL)win.loadURL(process.env.VITE_DEV_SERVER_URL);else win.loadFile(path.join(__dirname,'../dist/index.html'));app.on('second-instance',()=>{if(win.isMinimized())win.restore();win.focus();});}).catch(e=>{console.error('No se pudo abrir TodoJuegos:',e);if(!test)dialog.showErrorBox('Deckstop',e.message);app.exit(1);});
 app.on('window-all-closed',()=>app.quit());app.on('before-quit',()=>{if(core){for(const w of core.workers.values())w.postMessage('cancel');for(const token of core.communityDownloads?.values()||[]){token.cancelled=true;token.controller.abort();}}});
 
 app.on('before-quit',event=>{if(Focus.status().active){event.preventDefault();void Focus.stop().finally(()=>app.quit());}});

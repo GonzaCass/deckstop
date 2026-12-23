@@ -1900,3 +1900,4 @@
 .needs-card .pick-list button {display:flex;align-items:center;gap:12px;inline-size:100%}
 .needs-card .pick-list span {display:grid;gap:2px;flex:1;min-inline-size:0;text-align:start}
 .needs-card .pick-list em {font-style:normal;font-weight:700;padding:7px 12px;border-radius:var(--r-md);background:var(--accent-fill);color:var(--accent-ink)}
+.update-ready{display:flex;align-items:center;gap:10px;width:100%;margin-bottom:12px;padding:10px 12px;border:1px solid var(--accent);border-radius:8px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--text);text-align:left;cursor:pointer}.update-ready span{display:grid;gap:2px;min-width:0}.update-ready strong{font-size:.82rem}.update-ready small{font-size:.75rem;color:var(--muted)}.update-ready:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
