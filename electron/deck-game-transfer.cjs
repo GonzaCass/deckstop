@@ -23,14 +23,14 @@ function filesOf(core,root,{linux=false}={}){
     if(depth>=12)return;
     for(const entity of fs.readdirSync(folder,{withFileTypes:true})){
       if(entity.name.startsWith('.')||ignored.test(entity.name)||secret.test(entity.name)||entity.isSymbolicLink())continue;
-      const item=S.safePath(core.root,path.join(folder,entity.name));
+      const item=core.locate(path.join(folder,entity.name));
       if(S.protectedPath(item,protect,core.root))continue;
       if(entity.isDirectory())walk(item,depth+1);
       else if(entity.isFile()&&(!linux||!/\.(?:exe|dll|bat|cmd|msi)$/i.test(entity.name)))out.push(item);
       if(out.length>10000)throw Error('El paquete contiene más de 10.000 archivos.');
     }
   }
-  walk(S.safePath(core.root,root),0);
+  walk(core.locate(root),0);
   return out;
 }
 
@@ -49,7 +49,7 @@ function romFiles(core,rom){
   const base=path.dirname(rom.path),paths=new Set(),overrides=new Map(),protect=core.settings().protectedPaths;
   function add(file,depth=0){
     if(depth>8)throw Error('La lista del juego tiene demasiados niveles.');
-    const current=S.safePath(core.root,file,{write:true,protect});
+    const current=core.locate(file,{write:true,protect});
     if(!S.inside(base,current)||!fs.existsSync(current)||!fs.statSync(current).isFile())throw Error('Falta un archivo del juego o su ruta sale de la carpeta original.');
     if(paths.has(current))return;
     paths.add(current);
@@ -111,7 +111,7 @@ function plan(core,{fileId,portId}){
   }
   const launcher=port.launcherId&&core.db.prepare('SELECT path FROM launchers WHERE id=?').get(port.launcherId);
   if(launcher&&fs.existsSync(launcher.path)){
-    const entry=S.safePath(core.root,launcher.path);
+    const entry=core.locate(launcher.path);
     const base=path.dirname(entry);
     if(executable(entry))return {id:key,type:'port',localId:port.id,title:port.title,system:'pc',base,paths:filesOf(core,base,{linux:true}),entry,portable:true};
     if(port.folder&&S.inside(port.folder,entry))return {id:key,type:'files',localId:port.id,title:port.title,system:'pc',base,paths:filesOf(core,base),warning:'La instalación disponible es de Windows. Buscá una versión Linux / Steam Deck. Si continuás, se copiarán los archivos sin agregar un lanzador.'};
@@ -126,7 +126,7 @@ function entries(core,game){
   const protect=core.settings().protectedPaths;
   const used=new Set();
   return game.paths.map(filename=>{
-    const file=S.safePath(core.root,filename,{write:true,protect});
+    const file=core.locate(filename,{write:true,protect});
     const name=game.type==='orbitals'?path.basename(file):path.relative(game.base,file).split(path.sep).join('/');
     if(!name||name.startsWith('../')||name.length>240||name.split('/').length>24||used.has(name.toLowerCase()))throw Error('El juego contiene rutas incompatibles.');
     used.add(name.toLowerCase());
@@ -177,4 +177,4 @@ async function send(core,target,game,{destination,save,allowFiles},signal,report
   }
 }
 
-module.exports={plan,send};
+module.exports={plan,send,idFor};

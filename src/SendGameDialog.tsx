@@ -18,6 +18,7 @@ export function SendGameDialog({game,Modal,onClose,onFindCompatible}:{game:GameT
   const [place,setPlace]=useState<DeckLocation|null>(null);
   const [picker,setPicker]=useState<'destination'|'saves'|null>(null);
   const [local,setLocal]=useState('');
+  const [options,setOptions]=useState(false);
   const [mode,setMode]=useState<'game'|'folder'>('game');
   const [allowFiles,setAllowFiles]=useState(false);
   const [remember,setRemember]=useState(true);
@@ -95,6 +96,8 @@ export function SendGameDialog({game,Modal,onClose,onFindCompatible}:{game:GameT
             {info.requiresOverride&&info.files>0&&<label className="deck-check"><input type="checkbox" checked={allowFiles} onChange={e=>setAllowFiles(e.target.checked)}/> Copiar los archivos de todas formas</label>}
           </div>
         </div>}
+        {sent?.save&&<p className="deck-message">Las partidas se sincronizan solas al jugar.</p>}
+        <details className="deck-more" open={options||undefined} onToggle={event=>setOptions(event.currentTarget.open)}><summary>Carpeta y partidas</summary>
         <div className="detail-section">
           <h3>Carpeta de destino en Steam Deck</h3>
           <p className="deck-location">{destination?.label||info.defaultPath}</p>
@@ -125,6 +128,7 @@ export function SendGameDialog({game,Modal,onClose,onFindCompatible}:{game:GameT
             </select>
           </label>}
         </div>}
+        </details>
         {sent&&<p className="deck-location">{sent.registered?'Instalación en Steam Deck':'Archivos en Steam Deck'} · {sent.folder}</p>}
         {busy==='send'&&<div className="deck-game-progress" role="status">
           <p>{progress?'Enviando '+bytes(progress.done)+' de '+bytes(progress.total):'Preparando los archivos…'}</p>

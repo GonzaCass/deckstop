@@ -2,7 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 
 const {Worker}=require('node:worker_threads');const {spawn}=require('node:child_process');
 
-const {openDB,getSetting,setSetting,log}=require('./db.cjs');const S=require('./shared.cjs');const Q=require('./quiver.cjs');const Community=require('./community.cjs');const PortUpdates=require('./port-updates.cjs');
+const {openDB,getSetting,setSetting,log}=require('./db.cjs');const S=require('./shared.cjs');const Identify=require('./identify.cjs');const Needs=require('./port-needs.cjs');const Q=require('./quiver.cjs');const Community=require('./community.cjs');const PortUpdates=require('./port-updates.cjs');
 
 const GAME_IDENTITY="CASE WHEN lower(trim(title)) IN ('eboot','boot','main') THEN coalesce('hash:'||sha256,'path:'||path) ELSE 'title:'||lower(trim(title)) END";
 const HAS_ART="(EXISTS(SELECT 1 FROM art_overrides o WHERE o.target=files.id) OR EXISTS(SELECT 1 FROM artwork a WHERE a.id=files.id))";
@@ -17,7 +17,7 @@ class Core{
 
  audit(type,title,details,undo){const id=log(this.db,type,title,details,undo);this.notify();return id;}
 
- settings(){return{theme:getSetting(this.db,'theme','black'),accent:getSetting(this.db,'accent','cyan'),density:getSetting(this.db,'density','comfortable'),protectedPaths:getSetting(this.db,'protectedPaths',[]),autoScan:getSetting(this.db,'autoScan',false),fontSize:getSetting(this.db,'fontSize',16),root:this.root,scanDate:getSetting(this.db,'scanDate',null)};}
+ settings(){return{theme:getSetting(this.db,'theme','black'),accent:getSetting(this.db,'accent','cyan'),density:getSetting(this.db,'density','comfortable'),protectedPaths:getSetting(this.db,'protectedPaths',[]),autoScan:getSetting(this.db,'autoScan',true),fontSize:getSetting(this.db,'fontSize',16),root:this.root,scanDate:getSetting(this.db,'scanDate',null),folders:getSetting(this.db,'gameFolders',[])};}
 
  saveSettings(v){for(const [k,allowed]of Object.entries({theme:['light','dark','black','system'],accent:['cyan','green','violet','amber','coral','pink','blue','teal','silver'],density:['comfortable','compact'],autoScan:[true,false],fontSize:[14,16,18]}))if(k in v){if(!allowed.includes(v[k]))throw Error('Ajuste inválido: '+k);setSetting(this.db,k,v[k]);}if('protectedPaths' in v){if(!Array.isArray(v.protectedPaths)||v.protectedPaths.length>100)throw Error('Elegí hasta 100 exclusiones.');const rules=v.protectedPaths.map(rule=>{if(typeof rule!=='string'||rule.length>240)throw Error('Exclusión inválida.');const value=rule.trim().toLowerCase().replaceAll('\\','/');if(!value||value.startsWith('/')||value.split('/').some(part=>!part||part==='..'||part==='.')||/[<>:"|?*]/.test(value))throw Error('Usá nombres exactos o rutas relativas a la biblioteca.');return value;});setSetting(this.db,'protectedPaths',[...new Set(rules)]);}this.notify();return this.settings();}
 
@@ -63,8 +63,9 @@ class Core{
     if (!fs.existsSync(f.path)) {
      return {...f, missingLabel: 'Falta archivo', missingReason: 'El archivo del juego ya no está en esa ruta.'};
     }
+    if (f.platform === 'otros') return {...f, missingLabel: '¿De qué consola es?', missingReason: 'Abrí la ficha y elegí la consola.'};
     if (f.platform && f.platform !== 'pc' && !hasEmulator(f.platform)) {
-     return {...f, missingLabel: 'Falta emulador', missingReason: 'Asigná un emulador para esta consola en Herramientas → Emuladores.'};
+     return {...f, missingLabel: 'Falta emulador', missingReason: 'Asigná un emulador para esta consola en Ajustes → Emuladores.'};
     }
     return f;
    });
@@ -93,7 +94,7 @@ class Core{
  }
 
  saveViewPreference({view,field,value}){
-  const views=['library','ports','covers','files','bios','bios-config','community-awesome','community-portintegration'];
+  const views=['send','library','ports','covers','files','bios','bios-config','community-awesome','community-portintegration'];
   const fields=['search','category','platform','sort','view','localView','exploreView','favorite','tab','provider','os','state','kind','missing','type','status'];
   if(!views.includes(view)||!fields.includes(field)||!(typeof value==='boolean'||typeof value==='string'&&value.length<=200))throw Error('Filtro inválido.');
   const name='view:'+view;
@@ -102,7 +103,105 @@ class Core{
   return true;
  }
 
- file(id){const f=this.db.prepare('SELECT * FROM files WHERE id=?').get(id);if(!f)throw Error('Archivo no encontrado en el índice.');S.safePath(this.root,f.path);return f;}
+ /** Everything playable in one list: games for an emulator and ports, by name. */
+ library({kind='all',platform='',search='',offset=0,limit=36}={}){
+  const words=String(search).toLowerCase().trim();
+  const every=this.ports().filter(p=>!p.announced),favorites=new Set(getSetting(this.db,'portFavorites',[]));
+  const count=sql=>this.db.prepare("SELECT COUNT(*) n FROM (SELECT 1 FROM files WHERE category='roms' AND game=1 AND quarantined=0"+sql+" GROUP BY platform,"+GAME_IDENTITY+')').get().n;
+  const counts={roms:count(''),ports:every.length,favorites:count(' AND favorite=1')+every.filter(p=>favorites.has(p.id)).length,unknown:count(" AND platform='otros'"),updates:every.filter(p=>p.updateAvailable).length};
+  counts.all=counts.roms+counts.ports;
+  const wantsPorts=!platform&&['all','ports','favorites','updates'].includes(kind),wantsRoms=!['ports','updates'].includes(kind);
+  const ports=(wantsPorts?every:[]).filter(p=>(!words||p.title.toLowerCase().includes(words))&&(kind!=='favorites'||favorites.has(p.id))&&(kind!=='updates'||p.updateAvailable))
+   .map(p=>({...p,kind:'port',favorite:favorites.has(p.id)})).sort((a,b)=>a.title.localeCompare(b.title,'es'));
+  const query={category:'roms',gamesOnly:true,groupGames:true,search,platform:kind==='unknown'?'otros':platform,favorite:kind==='favorites'};
+  const romTotal=wantsRoms?this.files({...query,limit:1}).total:0,total=romTotal+ports.length;
+  const start=Math.max(0,Math.min(Number(offset)||0,total)),size=Math.max(1,Math.min(60,Number(limit)||36));
+  // Ports first: there are few of them, and a page never mixes a partial count of games.
+  const items=ports.slice(start,start+size);
+  if(wantsRoms&&items.length<size)items.push(...this.files({...query,limit:size-items.length,offset:Math.max(0,start-ports.length)}).items.map(f=>({...f,kind:'rom'})));
+  return {items,total,offset:start,limit:size,counts,consoles:this.db.prepare("SELECT platform,COUNT(*) games FROM files WHERE category='roms' AND game=1 AND quarantined=0 GROUP BY platform ORDER BY games DESC").all()};
+ }
+ favoritePort(id,value){this.port(id);const all=new Set(getSetting(this.db,'portFavorites',[]));if(value)all.add(id);else all.delete(id);setSetting(this.db,'portFavorites',[...all]);this.notify();return true;}
+
+ /** What an installed port still needs from the player, and which games of the library fit. */
+ portPlace(port){
+  const launcher=port.launcherId&&this.db.prepare('SELECT path FROM launchers WHERE id=?').get(port.launcherId);
+  const root=launcher&&fs.existsSync(launcher.path)?path.dirname(launcher.path):port.folder;
+  if(!root||!fs.existsSync(root))return null;
+  let extra=port.requirement||'';
+  for(const name of ['README_original.md','LEEME_ES.md'])try{extra+='\n\n'+fs.readFileSync(path.join(port.folder,name),'utf8').slice(0,200000);}catch{}
+  return {root:this.locate(root),...Needs.detect(root,extra)};
+ }
+ portNeeds(id){
+  const port=this.port(id),place=this.portPlace(port);
+  if(!place)return {state:'unknown'};
+  const {root,hint,asks}=place;
+  if(!hint)return asks?{state:'asks',text:asks}:{state:'unknown'};
+  const files=Needs.present(root,hint),base={folder:hint.folder==='.'?'':hint.folder,filename:hint.filename,extensions:hint.extensions,text:hint.text};
+  if(files.length)return {state:'ready',files,...base};
+  const words=text=>new Set(text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>1&&!['the','of','de','and','port','recompiled','recomp','edition','pc'].includes(w)));
+  const wanted=words(port.title);
+  const matches=this.db.prepare("SELECT id,title,name,platform,path,size FROM files WHERE category='roms' AND game=1 AND quarantined=0").all().filter(f=>Needs.accepts(hint,f.path)&&!S.inside(root,f.path))
+   .map(f=>({...f,score:[...words(f.title)].filter(w=>wanted.has(w)).length})).filter(f=>f.score).sort((a,b)=>b.score-a.score||a.title.length-b.title.length).slice(0,6);
+  return {state:'missing',matches,...base};
+ }
+ async placeOriginal({id,fileId,file}){
+  const port=this.port(id),place=this.portPlace(port);
+  if(!place?.hint)throw Error('No sabemos en qué carpeta pide el juego este port.');
+  const source=fileId?this.file(fileId).path:file,placed=await Needs.place(place.root,place.hint,source);
+  const found=port.found?{}:{ready:port.ready};
+  this.db.prepare('UPDATE portmeta SET value=? WHERE id=?').run(JSON.stringify({...port,...found,custom:{...port.custom,romPath:source}}),id);
+  this.audit('port','Juego original colocado',{port:port.title,files:placed.map(p=>path.basename(p))});this.notify(true);
+  return this.portNeeds(id);
+ }
+
+ /** Other folders with games, besides the main one. */
+ folders(){return getSetting(this.db,'gameFolders',[]).filter(folder=>fs.existsSync(folder));}
+ addFolder(folder){
+  const value=path.resolve(folder),all=[this.root,...getSetting(this.db,'gameFolders',[])];
+  if(value===path.parse(value).root||S.protectedPath(value)||fs.lstatSync(value).isSymbolicLink()||!fs.statSync(value).isDirectory())throw Error('Elegí una carpeta con juegos, no un disco entero ni una carpeta de Windows.');
+  if(all.some(item=>S.inside(item,value)))throw Error('Esa carpeta ya está incluida.');
+  if(all.some(item=>S.inside(value,item)))throw Error('Esa carpeta contiene a otra que ya está en la biblioteca.');
+  setSetting(this.db,'gameFolders',[...all.slice(1),value]);this.start('scan');return this.settings();
+ }
+ removeFolder(folder){
+  const all=getSetting(this.db,'gameFolders',[]);if(!all.includes(folder))throw Error('Esa carpeta no está en la biblioteca.');
+  setSetting(this.db,'gameFolders',all.filter(item=>item!==folder));
+  for(const row of this.db.prepare('SELECT id,path FROM files').all())if(S.inside(folder,row.path))this.db.prepare('DELETE FROM files WHERE id=?').run(row.id);
+  for(const port of this.ports())if(port.found&&S.inside(folder,port.folder))this.db.prepare('DELETE FROM portmeta WHERE id=?').run(port.id);
+  this.notify(true);return this.settings();
+ }
+ /** Checks that a path is inside one of the library's folders. */
+ locate(file,options){return S.safePath([this.root,...this.folders()].find(root=>S.inside(root,file)&&path.resolve(root)!==path.resolve(file))||this.root,file,options);}
+
+ setPlatform({id,platform,folder}){
+  const f=this.file(id);
+  if(!Identify.CONSOLES.includes(platform)&&!S.PLATFORM_NAMES[platform])throw Error('Elegí una consola de la lista.');
+  const target=folder?path.dirname(f.path):f.path;
+  this.db.prepare('INSERT OR REPLACE INTO platform_overrides VALUES(?,?)').run(target,platform);
+  let changed=0;
+  for(const row of this.db.prepare("SELECT id,path FROM files WHERE category='roms' AND game=1"+(folder?" AND platform='otros'":' AND id=?')).all(...(folder?[]:[id])))
+   if(!folder||S.inside(target,row.path)){this.db.prepare('UPDATE files SET platform=? WHERE id=?').run(platform,row.id);changed++;}
+  this.notify(true);return changed;
+ }
+
+ /** Programs seen while looking for games: ports to list and emulators to use. */
+ registerFound({programs=[],emulators=[]}={}){
+  const known=this.ports(),launchers=new Map(this.launchers().map(item=>[item.path.toLowerCase(),item.id]));
+  for(const {folder,exe} of programs){
+   if(known.some(p=>p.folder&&(S.inside(p.folder,folder)||S.inside(folder,p.folder))))continue;
+   const id='local:'+S.stableId(folder),title=Identify.programTitle([this.root,...this.folders()].find(root=>S.inside(root,folder))||this.root,folder);
+   const launcherId=this.registerLauncher({id:'port:'+id,name:title,path:exe,kind:'port'});
+   this.db.prepare('INSERT OR IGNORE INTO portmeta VALUES(?,?)').run(id,JSON.stringify({id,title,folder,launcherId,found:true,ready:true,platforms:['windows'],status:'Encontrado en tu carpeta de juegos.',custom:{}}));
+  }
+  for(const exe of emulators){
+   const platforms=Identify.emulatorFor(exe)||[];
+   const id=launchers.get(exe.toLowerCase())||this.registerLauncher({name:path.basename(exe,path.extname(exe)),path:exe,platform:platforms[0]||'',kind:'emulator'});
+   for(const platform of platforms)if(!getSetting(this.db,'emulator:'+platform,null))setSetting(this.db,'emulator:'+platform,id);
+  }
+ }
+
+ file(id){const f=this.db.prepare('SELECT * FROM files WHERE id=?').get(id);if(!f)throw Error('Archivo no encontrado en el índice.');this.locate(f.path);return f;}
 
  favorite(id,v){this.file(id);this.db.prepare('UPDATE files SET favorite=? WHERE id=?').run(v?1:0,id);this.notify();return true;}
 
@@ -148,7 +247,7 @@ class Core{
 
  jobs(){return this.db.prepare('SELECT * FROM jobs ORDER BY updated DESC LIMIT 20').all();}
 
- start(type,scope){if(!['scan','hash','covers'].includes(type))throw Error('Trabajo desconocido.');const existing=this.db.prepare("SELECT id FROM jobs WHERE type=? AND status IN ('activo','pausado')").get(type);if(existing)return existing.id;const id=crypto.randomUUID();this.db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?)').run(id,type,'activo',0,type==='scan'?'Leyendo carpetas…':type==='covers'?'Buscando portadas…':'Buscando archivos del mismo tamaño…','{}',new Date().toISOString());const worker=new Worker(path.join(__dirname,'worker.cjs'),{workerData:{type,root:this.root,db:this.dbPath,scope}});this.workers.set(id,worker);worker.on('message',m=>{if(m.type==='progress'){this.db.prepare('UPDATE jobs SET progress=?,message=?,detail=?,updated=? WHERE id=?').run(m.progress,m.message,JSON.stringify(m.detail),new Date().toISOString(),id);}else{const status=m.type==='done'?'completado':m.type==='cancelled'?'cancelado':'error';this.db.prepare('UPDATE jobs SET status=?,progress=?,message=?,detail=?,updated=? WHERE id=?').run(status,m.type==='done'?1:0,m.message||(type==='scan'?'Biblioteca actualizada':type==='covers'?'Portadas actualizadas':'Análisis completado'),JSON.stringify(m.result||{}),new Date().toISOString(),id);if(m.type==='done'&&type==='scan'){setSetting(this.db,'scanDate',new Date().toISOString());this.importPorts();}this.audit(type,m.type==='done'?(type==='scan'?'Carpetas analizadas':type==='covers'?'Gestión de portadas terminada':'Análisis SHA256 terminado'):(m.message||status),m.result||{});this.workers.delete(id);if(type==='covers'||type==='scan')this.artCache.clear();}this.notify(m.type!=='progress');});worker.on('error',e=>{this.db.prepare("UPDATE jobs SET status='error',message=? WHERE id=?").run(e.message,id);this.workers.delete(id);this.notify(true);});this.notify();return id;}
+ start(type,scope){if(!['scan','hash','covers'].includes(type))throw Error('Trabajo desconocido.');const existing=this.db.prepare("SELECT id FROM jobs WHERE type=? AND status IN ('activo','pausado')").get(type);if(existing)return existing.id;const id=crypto.randomUUID();this.db.prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?)').run(id,type,'activo',0,type==='scan'?'Leyendo carpetas…':type==='covers'?'Buscando portadas…':'Buscando archivos del mismo tamaño…','{}',new Date().toISOString());const worker=new Worker(path.join(__dirname,'worker.cjs'),{workerData:{type,root:this.root,folders:this.folders(),db:this.dbPath,scope}});this.workers.set(id,worker);worker.on('message',m=>{if(m.type==='progress'){this.db.prepare('UPDATE jobs SET progress=?,message=?,detail=?,updated=? WHERE id=?').run(m.progress,m.message,JSON.stringify(m.detail),new Date().toISOString(),id);}else{const status=m.type==='done'?'completado':m.type==='cancelled'?'cancelado':'error';this.db.prepare('UPDATE jobs SET status=?,progress=?,message=?,detail=?,updated=? WHERE id=?').run(status,m.type==='done'?1:0,m.message||(type==='scan'?'Biblioteca actualizada':type==='covers'?'Portadas actualizadas':'Análisis completado'),JSON.stringify(m.result||{}),new Date().toISOString(),id);if(m.type==='done'&&type==='scan'){setSetting(this.db,'scanDate',new Date().toISOString());this.importPorts();this.registerFound(m.result);}this.audit(type,m.type==='done'?(type==='scan'?'Carpetas analizadas':type==='covers'?'Gestión de portadas terminada':'Análisis SHA256 terminado'):(m.message||status),m.result||{});this.workers.delete(id);if(type==='covers'||type==='scan')this.artCache.clear();}this.notify(m.type!=='progress');});worker.on('error',e=>{this.db.prepare("UPDATE jobs SET status='error',message=? WHERE id=?").run(e.message,id);this.workers.delete(id);this.notify(true);});this.notify();return id;}
 
  controlJob(id,action){if(Community.control(this,id,action))return true;const w=this.workers.get(id);if(!w)throw Error('El trabajo ya terminó.');if(!['pause','resume','cancel'].includes(action))throw Error('Acción inválida');w.postMessage(action);this.db.prepare('UPDATE jobs SET status=?,message=? WHERE id=?').run(action==='pause'?'pausado':'activo',action==='pause'?'Pausado':action==='cancel'?'Cancelando…':'Continuando…',id);this.notify();return true;}
 
@@ -170,11 +269,11 @@ class Core{
 
  launchers(){return this.db.prepare('SELECT * FROM launchers ORDER BY name COLLATE NOCASE').all().map(a=>({...a,metadata:JSON.parse(a.metadata||'{}'),exists:fs.existsSync(a.path)}));}
 
- registerLauncher({name,path:exe,args='',platform='',kind='emulator',id}){S.safePath(this.root,exe);if(!fs.existsSync(exe)||!['.exe','.cmd','.bat','.appimage','.sh'].includes(path.extname(exe).toLowerCase()))throw Error('Elegí un programa dentro de TodoJuegos.');if(!name?.trim())throw Error('Falta el nombre.');const key=id||crypto.randomUUID();this.db.prepare('INSERT INTO launchers(id,name,path,args,platform,kind,cwd) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,path=excluded.path,args=excluded.args,platform=excluded.platform,kind=excluded.kind,cwd=excluded.cwd').run(key,String(name).slice(0,200),exe,args,String(platform).slice(0,50),kind,path.dirname(exe));this.audit('lanzador','Programa registrado',{name,path:exe});return key;}
+ registerLauncher({name,path:exe,args='',platform='',kind='emulator',id}){this.locate(exe);if(!fs.existsSync(exe)||!['.exe','.cmd','.bat','.appimage','.sh'].includes(path.extname(exe).toLowerCase()))throw Error('Elegí un programa dentro de TodoJuegos.');if(!name?.trim())throw Error('Falta el nombre.');const key=id||crypto.randomUUID();this.db.prepare('INSERT INTO launchers(id,name,path,args,platform,kind,cwd) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,path=excluded.path,args=excluded.args,platform=excluded.platform,kind=excluded.kind,cwd=excluded.cwd').run(key,String(name).slice(0,200),exe,args,String(platform).slice(0,50),kind,path.dirname(exe));this.audit('lanzador','Programa registrado',{name,path:exe});return key;}
 
  async launch({launcherId,fileId,portId},{returnProcess=false,trackGame=true}={}){
   if(portId){launcherId=this.port(portId).launcherId;if(!launcherId)throw Error('Este port no tiene un ejecutable vinculado.');}
-  let l;if(launcherId)l=this.db.prepare('SELECT * FROM launchers WHERE id=?').get(launcherId);else if(fileId){const f=this.file(fileId);const id=getSetting(this.db,'emulator:'+f.platform,null);l=this.db.prepare('SELECT * FROM launchers WHERE id=?').get(id||'');if(!l)throw Error('Asigná un emulador a esta plataforma en Emuladores.');}if(!l)throw Error('No se encontró el lanzador.');S.safePath(this.root,l.path);if(path.basename(l.path).toLowerCase()==='configurar_windows.cmd'){const row=this.db.prepare("SELECT value FROM portmeta WHERE json_extract(value,'$.launcherId')=? OR json_extract(value,'$.configuratorId')=?").get(l.id,l.id);if(row)PortUpdates.syncOrbitalsLauncher(this.root,JSON.parse(row.value),l.path);}if(!fs.existsSync(l.path))throw Error('El ejecutable ya no está en esa ruta.');const f=fileId?this.file(fileId):null;const args=S.parseArgs(l.args).map(a=>a.replaceAll('{rom}',f?.path||'').replaceAll('{root}',this.root));if(f&&!l.args.includes('{rom}'))args.push(f.path);const play=trackGame?(f?.category==='roms'&&f.game?{kind:'rom',id:f.id}:portId?{kind:'port',id:portId}:null):null;if(this.test){this.audit('ejecucion','Ejecución de prueba',{path:l.path,args});if(play)this.audit('ejecucion','Programa abierto',{name:l.name,file:f?.name,play});return{path:l.path,args};}let child;const ext=path.extname(l.path).toLowerCase();if(['.cmd','.bat'].includes(ext)){if(args.length||/[%!\r\n"]/g.test(l.path))throw Error('Para pasar argumentos elegí un .exe directo.');child=spawn(process.env.ComSpec||'cmd.exe',['/d','/s','/c',`""${l.path}""`],{cwd:l.cwd||path.dirname(l.path),detached:true,stdio:'ignore',windowsHide:true,windowsVerbatimArguments:true});}else{child=spawn(l.path,args,{cwd:l.cwd||path.dirname(l.path),detached:true,stdio:'ignore',shell:false});}await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});if(play){this.onGameStart(play);child.once('exit',()=>this.onGameExit(play));}child.unref();this.audit('ejecucion','Programa abierto',{name:l.name,file:f?.name,play});return returnProcess?{pid:child.pid}:true;}
+  let l;if(launcherId)l=this.db.prepare('SELECT * FROM launchers WHERE id=?').get(launcherId);else if(fileId){const f=this.file(fileId);const id=getSetting(this.db,'emulator:'+f.platform,null);l=this.db.prepare('SELECT * FROM launchers WHERE id=?').get(id||'');if(!l)throw Error('Asigná un emulador a esta plataforma en Emuladores.');}if(!l)throw Error('No se encontró el lanzador.');this.locate(l.path);if(path.basename(l.path).toLowerCase()==='configurar_windows.cmd'){const row=this.db.prepare("SELECT value FROM portmeta WHERE json_extract(value,'$.launcherId')=? OR json_extract(value,'$.configuratorId')=?").get(l.id,l.id);if(row)PortUpdates.syncOrbitalsLauncher(this.root,JSON.parse(row.value),l.path);}if(!fs.existsSync(l.path))throw Error('El ejecutable ya no está en esa ruta.');const f=fileId?this.file(fileId):null;const args=S.parseArgs(l.args).map(a=>a.replaceAll('{rom}',f?.path||'').replaceAll('{root}',this.root));if(f&&!l.args.includes('{rom}'))args.push(f.path);const play=trackGame?(f?.category==='roms'&&f.game?{kind:'rom',id:f.id}:portId?{kind:'port',id:portId}:null):null;if(this.test){this.audit('ejecucion','Ejecución de prueba',{path:l.path,args});if(play)this.audit('ejecucion','Programa abierto',{name:l.name,file:f?.name,play});return{path:l.path,args};}let child;const ext=path.extname(l.path).toLowerCase();if(['.cmd','.bat'].includes(ext)){if(args.length||/[%!\r\n"]/g.test(l.path))throw Error('Para pasar argumentos elegí un .exe directo.');child=spawn(process.env.ComSpec||'cmd.exe',['/d','/s','/c',`""${l.path}""`],{cwd:l.cwd||path.dirname(l.path),detached:true,stdio:'ignore',windowsHide:true,windowsVerbatimArguments:true});}else{child=spawn(l.path,args,{cwd:l.cwd||path.dirname(l.path),detached:true,stdio:'ignore',shell:false});}await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});if(play){this.onGameStart(play);child.once('exit',()=>this.onGameExit(play));}child.unref();this.audit('ejecucion','Programa abierto',{name:l.name,file:f?.name,play});return returnProcess?{pid:child.pid}:true;}
 
  portFocusExecutable(launcherId){
   const row=this.db.prepare('SELECT metadata FROM launchers WHERE id=?').get(launcherId);

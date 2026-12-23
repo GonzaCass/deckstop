@@ -57,6 +57,8 @@ function findRoot(){
 }
 function ensureRoot(root){
  if(root===path.parse(root).root||S.protectedPath(root)||fs.lstatSync(root).isSymbolicLink()||!fs.statSync(root).isDirectory())throw Error('Elegí una carpeta de biblioteca distinta de la raíz del disco y de las carpetas de Windows.');
+ // Libraries that already use our folders keep them; someone's own games folder is left as it is.
+ if(!fs.existsSync(path.join(root,'roms')))return;
  for(const category of S.CATEGORIES){
   const folder=S.safePath(root,path.join(root,category),{write:true});
   fs.mkdirSync(folder,{recursive:true});
@@ -502,14 +504,28 @@ const handlers={
  portInstructions:d=>core.portInstructions(d.id),configurePort:d=>core.configurePort(d.id),linkRom:d=>core.linkRom(d.id,d.fileId),setPortLauncher:d=>core.setPortLauncher(d.id,d.path),
  readConfig:d=>core.readConfig(d.id),saveConfig:d=>core.saveConfig(d.id,d.text,d.hash),verifyFile:d=>core.verifyFile(d.id),
  quiver:d=>core.quiver(d),quiverDetail:d=>core.quiverDetail(d.slug),installPort:d=>core.installPort(d),
- external:d=>external(d.url),reveal:d=>{const p=d.id?core.file(d.id).path:S.safePath(core.root,d.path);if(fs.statSync(p).isDirectory())return shell.openPath(p);shell.showItemInFolder(p);return true;},
+ external:d=>external(d.url),reveal:d=>{const p=d.id?core.file(d.id).path:core.locate(d.path);if(!d.id&&!fs.existsSync(p)&&path.dirname(p)===core.root&&S.CATEGORIES.includes(path.basename(p)))fs.mkdirSync(p);if(fs.statSync(p).isDirectory())return shell.openPath(p);shell.showItemInFolder(p);return true;},
 
  pickImport:async()=>{const r=await dialog.showOpenDialog(win,{title:'Elegir archivos para mover a TodoJuegos',properties:['openFile','multiSelections']});if(r.canceled)return[];picked=new Set(r.filePaths);return r.filePaths;},
  importPlan:d=>{if(!Array.isArray(d.sources)||d.sources.some(p=>!picked.has(p)))throw Error('Volvé a elegir los archivos con el selector.');const plan=core.importPlan(d.sources,d.category,d.platform);const id=crypto.randomUUID();plans.set(id,plan);return{id,files:plan};},
  importExecute:d=>{const plan=plans.get(d.id);if(!plan)throw Error('La previsualización venció.');plans.delete(d.id);return core.startImport(plan);},
  exportIndex:async()=>{const r=await dialog.showSaveDialog(win,{title:'Exportar inventario',defaultPath:path.join(core.root,'informes','inventario_todojuegos.json'),filters:[{name:'Inventario JSON',extensions:['json']}]});if(r.canceled)return null;const data=core.db.prepare('SELECT path,size,mtime,category,platform,sha256 FROM files WHERE quarantined=0 ORDER BY path').all();fs.writeFileSync(r.filePath,JSON.stringify({root:core.root,date:new Date().toISOString(),files:data},null,2));core.audit('exportacion','Inventario exportado',{path:r.filePath,files:data.length});return r.filePath;},
  backupSettings:()=>{const p=path.join(core.stateDir,'respaldos','ajustes-'+Date.now()+'.json');fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify({settings:core.settings(),launchers:core.launchers(),ports:core.ports()},null,2));core.audit('respaldo','Ajustes respaldados',{path:p});return p;},
- chooseRoot:chooseLibrary,appUpdateStatus:()=>appUpdateState,checkAppUpdate:async()=>{if(!autoUpdater||!app.isPackaged)return{...appUpdateState,status:'dev',error:'Disponible en la versión instalada de Deckstop.'};await autoUpdater.checkForUpdates();return appUpdateState;},installAppUpdate:()=>{if(autoUpdater&&appUpdateState.status==='downloaded'){autoUpdater.quitAndInstall(false,true);return true;}return false;},
+ library:d=>{
+  const result=core.library(d||{}),target=linkedDeck();
+  if(target)for(const item of result.items)item.sent=Boolean(getSetting(core.db,sentKey(target,GameTransfer.idFor(item.kind,item.id)),null));
+  return result;
+ },
+ favoritePort:d=>core.favoritePort(d.id,d.value),portNeeds:d=>core.portNeeds(d.id),
+ placeOriginal:async d=>{
+  if(d.fileId)return core.placeOriginal({id:d.id,fileId:d.fileId});
+  const r=await dialog.showOpenDialog(win,{title:'Elegir tu copia del juego',defaultPath:core.root,properties:['openFile']});
+  return r.canceled?null:core.placeOriginal({id:d.id,file:r.filePaths[0]});
+ },
+ findDeck:()=>require('./deck-find.cjs').find(),
+ chooseRoot:chooseLibrary,setPlatform:d=>core.setPlatform(d),removeGameFolder:d=>core.removeFolder(d.folder),
+ addGameFolder:async()=>{const r=await dialog.showOpenDialog(win,{title:'Agregar otra carpeta con juegos',properties:['openDirectory']});return r.canceled?null:core.addFolder(r.filePaths[0]);},
+ appUpdateStatus:()=>appUpdateState,checkAppUpdate:async()=>{if(!autoUpdater||!app.isPackaged)return{...appUpdateState,status:'dev',error:'Disponible en la versión instalada de Deckstop.'};await autoUpdater.checkForUpdates();return appUpdateState;},installAppUpdate:()=>{if(autoUpdater&&appUpdateState.status==='downloaded'){autoUpdater.quitAndInstall(false,true);return true;}return false;},
  minimize:()=>win.minimize(),maximize:()=>win.isMaximized()?win.unmaximize():win.maximize(),close:()=>win.close()
 };
 const crypto=require('node:crypto');

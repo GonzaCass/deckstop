@@ -1,5 +1,5 @@
-import {useState,type KeyboardEvent} from 'react';
-import {ArrowRight,Clock3,Gamepad2,LibraryBig,Monitor,Play} from 'lucide-react';
+import {useState,type KeyboardEvent,type ReactNode} from 'react';
+import {ArrowRight,Clock3,Download,Gamepad2,LibraryBig,Monitor,Play,Send} from 'lucide-react';
 import {PlatformIcon} from './PlatformIcon';
 import {splitGameAndPort} from './port-case-theme';
 
@@ -10,7 +10,8 @@ type Props = {
   launching: boolean;
   onPlay: (game: PlayedGame) => void;
   onFocus: (game: PlayedGame) => void;
-  onBrowse: (section: 'library' | 'ports') => void;
+  onBrowse: (section: 'library' | 'ports' | 'deck') => void;
+  children?: ReactNode;
 };
 
 function GameArt({game}: {game?: PlayedGame; lazy?: boolean}) {
@@ -22,7 +23,7 @@ function GameArt({game}: {game?: PlayedGame; lazy?: boolean}) {
 
 const gameKey = (game: PlayedGame) => `${game.kind}:${game.id}`;
 
-export function LauncherHome({recent,launching,onPlay,onFocus,onBrowse}: Props) {
+export function LauncherHome({recent,launching,onPlay,onFocus,onBrowse,children}: Props) {
   const [selection,setSelection] = useState('');
   const last = recent?.find(game=>gameKey(game)===selection)||recent?.[0];
   const parsed = last ? (last.kind==='port' ? splitGameAndPort(last.title) : {gameTitle:last.title, portName:undefined}) : null;
@@ -55,7 +56,7 @@ export function LauncherHome({recent,launching,onPlay,onFocus,onBrowse}: Props) 
             <button type="button" className="btn primary" disabled={launching} onClick={()=>onPlay(last)}><Play size={17} aria-hidden="true"/> {launching?'Abriendo…':'Jugar'}</button>
             <button type="button" className="btn resume-focus" disabled={launching} onClick={()=>onFocus(last)}><Monitor size={17} aria-hidden="true"/> Modo Focus</button>
           </div>
-        </> : recent && <p className="continue-platform">El primer juego que abras desde TodoJuegos aparecerá acá.</p>}
+        </> : recent && <p className="continue-platform">El primer juego que abras desde Deckstop aparecerá acá.</p>}
       </div>
       <div className="continue-art" aria-hidden="true">{recent===null?<div className="skeleton hero-art-placeholder"/>:<GameArt key={last?.id} game={last}/>}</div>
     </section>
@@ -74,9 +75,11 @@ export function LauncherHome({recent,launching,onPlay,onFocus,onBrowse}: Props) 
         })}
       </div>
     </section>}
-    <div className="browse-shelves">
-      <button type="button" onClick={()=>onBrowse('library')}><span className="shelf-icon"><LibraryBig size={21} aria-hidden="true"/></span><span><strong>Juegos</strong><small>Tu colección para emuladores</small></span><ArrowRight size={18} aria-hidden="true"/></button>
-      <button type="button" onClick={()=>onBrowse('ports')}><span className="shelf-icon"><Gamepad2 size={21} aria-hidden="true"/></span><span><strong>Ports</strong><small>Tus instalaciones y el catálogo</small></span><ArrowRight size={18} aria-hidden="true"/></button>
+    {children}
+    <div className="browse-shelves start-steps">
+      <button type="button" onClick={()=>onBrowse('library')}><span className="shelf-icon"><LibraryBig size={21} aria-hidden="true"/></span><span><strong>Mis juegos</strong><small>Toda tu colección</small></span><ArrowRight size={18} aria-hidden="true"/></button>
+      <button type="button" onClick={()=>onBrowse('deck')}><span className="shelf-icon"><Send size={21} aria-hidden="true"/></span><span><strong>Steam Deck</strong><small>Opcional: enviá juegos por tu red</small></span><ArrowRight size={18} aria-hidden="true"/></button>
+      <button type="button" onClick={()=>onBrowse('ports')}><span className="shelf-icon"><Download size={21} aria-hidden="true"/></span><span><strong>Conseguir ports</strong><small>Juegos adaptados, sin emulador</small></span><ArrowRight size={18} aria-hidden="true"/></button>
     </div>
   </div>;
 }

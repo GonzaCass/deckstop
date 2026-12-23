@@ -317,7 +317,7 @@
     flex: none;
     box-shadow: var(--elev-btn);
   }
-  .brand-mark img { inline-size: 24px; image-rendering: pixelated; }
+  .brand-mark img { inline-size: 100%; }
 
   .sidebar nav, .sidebar-bottom {
     display: grid;
@@ -1847,3 +1847,56 @@
 @media (max-width: 900px) {
   .sidebar-group-title, .nav-item-count { display: none; }
 }
+
+
+/* One library, simple Deck page and first steps */
+.start-steps {grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));margin-block:14px 22px}
+.library-bar {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-block-end:16px}
+.library-bar .tabs {flex-wrap:wrap}
+.library-bar .tabs button {display:inline-flex;align-items:center;gap:7px}
+.library-bar .tabs small {color:inherit;opacity:.7;font-size:.74rem}
+.library-bar .view-switch {margin-inline-start:auto}
+.library-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,178px),1fr))}
+.library-card .game-info {display:flex;flex-direction:column;align-items:stretch;gap:5px}
+.library-card h3 {white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-block-size:2.5em;line-height:1.25;overflow-wrap:anywhere}
+.library-kind {color:var(--muted);font-size:.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-actions {display:flex;gap:6px;margin-block-start:auto;padding-block-start:4px}
+.library-actions .btn {flex:1;min-inline-size:0;padding-inline:8px;margin:0;white-space:nowrap}
+.library-actions .icon-btn {flex:none}
+.library-actions .icon-btn[aria-pressed=true] {color:var(--danger)}
+.unknown-notice .btn {margin-inline-start:auto}
+.needs-card {display:grid;gap:12px;margin-block:14px;padding:16px;border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:var(--r-lg);background:var(--warn-bg)}
+.needs-card h3 {display:flex;align-items:center;gap:8px;margin:0}
+.needs-card p {margin:0;max-inline-size:70ch}
+.needs-card > .btn {justify-self:start}
+.needs-card .pick-list {margin:0}
+.folder-list {list-style:none;margin:14px 0;padding:0;display:grid;gap:8px}
+.folder-list li {display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised)}
+.folder-list li > span {flex:1;min-inline-size:0;overflow-wrap:anywhere}
+.folder-list small {display:block;color:var(--muted)}
+.link-button {padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;font:inherit;cursor:pointer}
+.deck-state {display:flex;align-items:center;gap:.45rem}
+.deck-state[data-online=true] {color:var(--success)}
+.deck-pair {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2rem;padding:clamp(1rem,2.5vw,2rem)}
+.deck-pair form {display:grid;align-content:start;gap:.9rem}
+.deck-pair form .btn.primary {justify-self:start}
+.deck-steps {display:grid;gap:.85rem;margin:1.1rem 0 0;padding:0;list-style:none;counter-reset:step}
+.deck-steps li {position:relative;padding-inline-start:2.6rem;min-block-size:1.8rem;counter-increment:step}
+.deck-steps li::before {content:counter(step);position:absolute;inset:0 auto auto 0;display:grid;place-items:center;inline-size:1.8rem;block-size:1.8rem;border-radius:50%;background:var(--accent-tint);color:var(--accent);font-weight:750}
+.deck-extra-head {display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.deck-pick {display:flex;align-items:center;gap:.8rem;flex:1;min-width:0;cursor:pointer}
+.deck-pick input {inline-size:1.25rem;block-size:1.25rem;flex:none;accent-color:var(--accent-fill)}
+.deck-pick-text {display:grid;gap:.15rem;flex:1;min-width:0;overflow-wrap:anywhere}
+.deck-pick-text small {color:var(--muted)}
+.deck-pick-list li:has(input:checked) {background:var(--accent-tint)}
+.deck-send-bar {position:sticky;inset-block-end:0;z-index:2;display:flex;align-items:center;gap:.7rem;margin-inline:-.3rem;padding:.8rem;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--raised);box-shadow:var(--elev-raised)}
+.deck-send-bar > span {margin-inline-end:auto}
+.deck-row-progress {inline-size:min(100%,320px);accent-color:var(--accent-fill)}
+.deck-ok {color:var(--success)}
+.deck-more {margin-block-start:14px}
+.deck-more summary {cursor:pointer;font-weight:650;padding-block:6px}
+.deck-empty .btn {margin-block-start:.7rem}
+@media(max-width:900px) {.deck-pair {grid-template-columns:1fr}}
+.needs-card .pick-list button {display:flex;align-items:center;gap:12px;inline-size:100%}
+.needs-card .pick-list span {display:grid;gap:2px;flex:1;min-inline-size:0;text-align:start}
+.needs-card .pick-list em {font-style:normal;font-weight:700;padding:7px 12px;border-radius:var(--r-md);background:var(--accent-fill);color:var(--accent-ink)}

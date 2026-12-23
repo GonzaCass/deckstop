@@ -2,31 +2,39 @@
 
 [English](README.en.md) · [Descargar para Windows](https://github.com/GonzaCass/deckstop/releases/latest)
 
-Deckstop reúne tus juegos de consola y ports para PC. Podés abrirlos con sus emuladores, gestionar BIOS y portadas, y enviar juegos a una Steam Deck en tu red local.
+Deckstop reúne tus juegos de consola y ports en Windows. Encuentra los que ya tenés, los abre con su emulador y te ayuda con las BIOS y las portadas.
 
-![Biblioteca de juegos de consola con filtros por plataforma](docs/screenshots/library.png)
+**No hace falta una Steam Deck.** Si tenés una, podés sumarla con [Deck Library](https://github.com/GonzaCass/deck-library) para pasarle juegos y partidas por la red de tu casa.
+
+![Inicio de Deckstop con los juegos encontrados](docs/screenshots/home.png)
 
 ## Primeros pasos
 
-1. Descargá `Deckstop.exe` de [Releases](https://github.com/GonzaCass/deckstop/releases/latest) y abrilo en Windows x64.
-2. Elegí una carpeta nueva o una biblioteca existente. Deckstop guarda su índice en SQLite y conserva las rutas de tu colección.
-3. En **Herramientas → Emuladores**, asociá cada consola con el emulador que usás. En **Ports**, podés filtrar por consola original y sistema operativo.
+1. Descargá `Deckstop.exe` de [Releases](https://github.com/GonzaCass/deckstop/releases/latest) y abrilo en Windows x64. No se instala.
+2. Elegí la carpeta donde guardás tus juegos, como esté. Deckstop los busca y no mueve ni cambia ningún archivo.
+3. Entrá en **Mis juegos** y tocá **Jugar**. Si aparece **Elegir emulador**, tocalo para indicar con qué programa se abre esa consola.
 
-La descarga incluye el gestor. Usá tus propios materiales de juego y consultá los requisitos de cada port o emulador.
+![Biblioteca de juegos con filtros por consola](docs/screenshots/library.png)
 
-## Steam Deck
+Cuando no se sabe de qué consola es un juego, Deckstop te pide que la elijas.
 
-Abrí **Sincronización → Generar código** en la [rama de integración de Deck Library](https://github.com/GonzaCass/deck-library/tree/deckstop-lan-sync). En Windows, seleccioná **Steam Deck → Vincular Steam Deck** e ingresá la dirección y el código. Las dos aplicaciones deben estar abiertas en la misma red local para transferir o sincronizar.
-
-Desde la ficha de un juego o port, elegí **Enviar a Steam Deck**. Podés recordar la carpeta de destino y vincular las carpetas de partidas de ambos equipos. Si la carpeta del emulador es compartida, elegí el modo que filtra los guardados por nombre de ROM. Si el mismo archivo cambió de los dos lados, Deckstop conserva ambas versiones hasta que elijas cuál usar. La ejecución en la Deck depende del formato y de los emuladores o ports instalados.
-
-![Panel que distingue Esta PC de Steam Deck](docs/screenshots/devices.png)
+La descarga no incluye juegos, BIOS ni emuladores. Usá tus propias copias.
 
 ## Ports
 
-En **Mis ports** podés ver las instalaciones en cuadrícula o como cajas en un estante. **Explorar ports** permite consultar Quiver y PortIntegration, y **Decompilaciones** muestra proyectos de Awesome Decomp Games.
+**Conseguir ports** muestra juegos adaptados para jugar sin emulador y permite filtrarlos por consola y por Windows o Steam Deck. Al abrir un port que tenés, Deckstop lee sus instrucciones y te dice si falta un archivo del juego original.
 
-![Cuadrícula de ports con filtros por consola y sistema operativo](docs/screenshots/ports.png)
+![Ports con filtros por consola y sistema](docs/screenshots/ports.png)
+
+## Steam Deck (opcional)
+
+1. En la Steam Deck, abrí [Deck Library](https://github.com/GonzaCass/deck-library/releases/latest) 2.0 o posterior, entrá en **Pasar desde la PC** y tocá **Generar código**.
+2. En Deckstop, abrí **Steam Deck**, tocá **Buscar** y escribí el código.
+3. Elegí los juegos y envialos.
+
+Los dos equipos tienen que estar en la misma red, con las dos aplicaciones abiertas. En **Más opciones** podés mantener iguales las partidas de ambos. Si la misma partida cambió en los dos, Deckstop conserva las dos versiones hasta que elijas una. Para jugar en la Deck hace falta un emulador o un port compatible.
+
+![Conexión opcional con una Steam Deck](docs/screenshots/devices.png)
 
 Las capturas usan una biblioteca de demostración.
 

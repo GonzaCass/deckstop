@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY AUTOINCREMENT,date 
 CREATE TABLE IF NOT EXISTS launchers(id TEXT PRIMARY KEY,name TEXT,path TEXT,args TEXT DEFAULT '',platform TEXT DEFAULT '',kind TEXT DEFAULT 'emulator',cwd TEXT,metadata TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS catalog(key TEXT PRIMARY KEY,value TEXT,updated TEXT);
 CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,type TEXT,status TEXT,progress REAL DEFAULT 0,message TEXT,detail TEXT,updated TEXT);
-CREATE TABLE IF NOT EXISTS portmeta(id TEXT PRIMARY KEY,value TEXT);`);return db;}
+CREATE TABLE IF NOT EXISTS portmeta(id TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE IF NOT EXISTS platform_overrides(path TEXT PRIMARY KEY,platform TEXT);`);return db;}
 function getSetting(db,k,fallback){const r=db.prepare('SELECT value FROM settings WHERE key=?').get(k);try{return r?JSON.parse(r.value):fallback;}catch{return fallback;}}
 function setSetting(db,k,v){db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k,JSON.stringify(v));}
 function log(db,type,title,details={},undo=null){const r=db.prepare('INSERT INTO operations(date,type,title,details,undo) VALUES(?,?,?,?,?)').run(new Date().toISOString(),type,title,JSON.stringify(details),undo?JSON.stringify(undo):null);return Number(r.lastInsertRowid);}

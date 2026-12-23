@@ -2,33 +2,43 @@
 
 [Español](README.md) · [Download for Windows](https://github.com/GonzaCass/deckstop/releases/latest)
 
-Deckstop is a Windows library manager for console games and PC ports. Set up emulators, manage BIOS files and cover art, and send games to a Steam Deck over your local network.
+Deckstop brings your console games and PC ports together on Windows. It finds the ones you already have, opens them with their emulator, and helps with BIOS files and cover art.
 
-![Console game library with platform filters](docs/screenshots/library.png)
+**You do not need a Steam Deck.** If you have one, you can add it with [Deck Library](https://github.com/GonzaCass/deck-library) to send it games and saves over your home network.
+
+The interface is in Spanish. This guide gives each name with its translation.
+
+![Deckstop home with the games it found](docs/screenshots/home.png)
 
 ## Getting started
 
-1. Download `Deckstop.exe` from [Releases](https://github.com/GonzaCass/deckstop/releases/latest) and open it on Windows x64.
-2. Choose a new folder or an existing game library. Deckstop indexes the collection in SQLite and keeps the game paths.
-3. Under **Herramientas → Emuladores** (Tools → Emulators), assign an emulator to each console. **Ports** can be filtered by original console and operating system.
+1. Download `Deckstop.exe` from [Releases](https://github.com/GonzaCass/deckstop/releases/latest) and open it on Windows x64. There is nothing to install.
+2. Choose the folder where you keep your games, however it is organized. Deckstop searches it and does not move or change any file.
+3. Open **Mis juegos** (My games) and press **Jugar** (Play). If you see **Elegir emulador** (Choose emulator), press it to set the program that opens that console.
 
-The download contains the library manager. Use your own game files and check the requirements for each port or emulator.
+![Game library with console filters](docs/screenshots/library.png)
 
-## Steam Deck
+When Deckstop cannot tell which console a game belongs to, it asks you to choose.
 
-Open **Sync → Generate code** in the [Deck Library integration branch](https://github.com/GonzaCass/deck-library/tree/deckstop-lan-sync). In Deckstop, open **Steam Deck → Vincular Steam Deck** (Pair Steam Deck) and enter the address and code. Keep both apps open on the same local network to transfer files or sync saves.
-
-Choose **Enviar a Steam Deck** (Send to Steam Deck) in a game or port. You can remember the destination and link the save folders on both devices. For a shared emulator folder, choose the mode that matches saves to the ROM filename. If a file changed on both devices, Deckstop keeps both versions until you choose which one to use. Game compatibility depends on the format and the emulator or port installed on the Deck.
-
-![Device panel with separate sections for this PC and Steam Deck](docs/screenshots/devices.png)
+The download includes no games, BIOS files or emulators. Use your own copies.
 
 ## Ports
 
-Browse installed ports in a grid or on a shelf. Explore Quiver and PortIntegration or browse projects from Awesome Decomp Games under **Decompilaciones** (Decompilations).
+**Conseguir ports** (Get ports) lists games adapted to run without an emulator, with filters for console and for Windows or Steam Deck. When you open a port you have, Deckstop reads its instructions and tells you if a file from the original game is missing.
 
-![Port grid with original console and operating system filters](docs/screenshots/ports.png)
+![Ports with console and system filters](docs/screenshots/ports.png)
 
-The screenshots show a demo library in the Spanish interface.
+## Steam Deck (optional)
+
+1. On the Steam Deck, open [Deck Library](https://github.com/GonzaCass/deck-library/releases/latest) 2.0 or later, go to **Send from PC** and choose **Generate code**.
+2. In Deckstop, open **Steam Deck**, press **Buscar** (Find) and enter the code.
+3. Choose the games and send them.
+
+Both devices must be on the same network with both apps open. **Más opciones** (More options) can keep the saves on both the same. If the same save changed on both, Deckstop keeps the two versions until you choose one. To play on the Deck you need a compatible emulator or port.
+
+![Optional connection to a Steam Deck](docs/screenshots/devices.png)
+
+The screenshots show a demo library.
 
 ## Build from source
 

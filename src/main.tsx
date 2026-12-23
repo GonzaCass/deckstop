@@ -75,40 +75,16 @@ function PortCard({p}:A){
   </article>;
 }
 
-const NAV_GROUPS=[
-  {
-    title:'Biblioteca',
-    items:[
-      ['home','Inicio',LayoutDashboard],
-      ['library','Juegos',LibraryBig],
-      ['ports','Ports',Gamepad2],
-      ['deck','Steam Deck / Sync',Monitor],
-    ],
-  },
-  {
-    title:'Sistemas y archivos',
-    items:[
-      ['emulators','Emuladores',Terminal],
-      ['bios','BIOS y Sistemas',ShieldCheck],
-      ['bios-export','Exportar BIOS',Download],
-      ['files','Complementos',Layers3],
-      ['covers','Portadas',ImageIcon],
-    ],
-  },
-  {
-    title:'Mantenimiento',
-    items:[
-      ['duplicates','Duplicados',Copy],
-      ['space','Espacio',HardDrive],
-      ['activity','Actividad',Activity],
-      ['utilities','Recursos',ExternalLink],
-      ['tools','Herramientas',Wrench],
-    ],
-  },
+const NAV=[
+  ['home','Inicio',LayoutDashboard],
+  ['library','Mis juegos',LibraryBig],
+  ['ports','Conseguir ports',Download],
+  ['deck','Steam Deck',Gamepad2],
+  ['settings','Ajustes',Settings2],
 ] as const;
 const TOOLS=[
-  ['emulators','Emuladores',Monitor,'Vinculá cada consola con su emulador.'],
-  ['bios','Sistemas',ShieldCheck,'BIOS, firmware, imágenes y archivos de configuración.'],
+  ['emulators','Emuladores',Monitor,'Elegí con qué programa se abre cada consola.'],
+  ['bios','BIOS y sistemas',ShieldCheck,'BIOS, firmware, imágenes y archivos de configuración.'],
   ['bios-export','Exportar BIOS',Download,'Armá un ZIP con las rutas del sistema que usás.'],
   ['files','Complementos',Layers3,'DLC, actualizaciones, texturas, temas y partidas.'],
   ['covers','Portadas',ImageIcon,'Buscá y ajustá las carátulas de tu colección.'],
@@ -121,6 +97,8 @@ const TOOLS=[
 function App(){
   const [focus,setFocus]=useState<FocusTarget|null>(null);
   const [nav,setNav]=useState('home');
+  const [settingsTab,setSettingsTab]=useState('general');
+  const [platformFor,setPlatformFor]=useState<A>(null);
   const [preferences,setPreferences]=useState<Record<string,Record<string,string|boolean>>|null>(null);
   const [version,setVersion]=useState(0);
   const [toast,setToast]=useState<A>(null);
@@ -141,6 +119,10 @@ function App(){
     if(timer.current)clearTimeout(timer.current);
     timer.current=setTimeout(()=>setToast(null),6500);
   },[]);
+  const addFolder=useCallback(async()=>{
+    try{const next=await api('addGameFolder');if(next){setSettings(next);tell('Carpeta agregada. Buscando juegos…');refresh();}}
+    catch(error:A){tell(error.message,true);}
+  },[tell,refresh]);
   const setFilter=useCallback((view:string,field:string,value:string|boolean)=>{
     setPreferences(previous=>({...previous,[view]:{...previous?.[view],[field]:value}}));
     void api('saveViewPreference',{view,field,value}).catch(error=>tell(error.message,true));
@@ -194,7 +176,7 @@ function App(){
       }
       if(event.key.toLowerCase()==='r'){
         event.preventDefault();
-        void act('scan',{},'Actualizando el inventario');
+        void act('scan',{},'Buscando juegos…');
       }
     };
     window.addEventListener('keydown',handler);
@@ -205,9 +187,10 @@ function App(){
   const tool=TOOLS.find(([id])=>id===nav);
   const active=summary?.jobs?.find((j:A)=>['activo','pausado'].includes(j.status));
   const searchable=['library','ports','files','covers','bios'].includes(nav);
-  const context={setFocus,setDeckSend,nav,setNav:navigate,search,setSearch,preferences,setFilter,version,refresh,tell,act,busy,summary,setPort,setFile,setCover,setDocument,settings,setSettings};
+  const context={addFolder,settingsTab,setSettingsTab,setPlatformFor,setImporting,setFocus,setDeckSend,nav,setNav:navigate,search,setSearch,preferences,setFilter,version,refresh,tell,act,busy,summary,setPort,setFile,setCover,setDocument,settings,setSettings};
   const views:Record<string,React.ReactNode>={
-    home:<Home/>,library:<FilesPage/>,ports:<PortsPage/>,deck:<DeckLinkPanel Modal={Modal} localRoot={settings?.root} localGames={summary?.games} onSend={entry=>setDeckSend(entry.kind==="port"?{portId:entry.id}:{fileId:entry.id})} onOpen={async entry=>{const details=await act('localDeckGame',entry);if(details)(entry.kind==='port'?setPort:setFile)(details);}} onPlay={entry=>void act('launch',entry.kind==='port'?{portId:entry.id}:{fileId:entry.id},'Juego abierto en esta PC')}/>,tools:<ToolsPage/>,
+    home:<Home/>,library:<LibraryPage/>,ports:<PortsPage/>,
+    deck:<DeckLinkPanel Modal={Modal} onOptions={setDeckSend} onAddFolder={()=>void addFolder()}/>,
     files:<FilesPage initialCategory="dlc" resources/>,covers:<CoversPage/>,
     emulators:<EmulatorsPage/>,bios:<BiosPage/>,
     'bios-export':<BiosExportPage/>,duplicates:<DuplicatesPage/>,
@@ -221,26 +204,19 @@ function App(){
           <span className="brand-mark"><img src={appIcon} alt=""/></span><span>Deckstop</span>
         </button>
         <nav aria-label="Navegación principal" className="sidebar-scroll-nav">
-          {NAV_GROUPS.map(group=><div key={group.title} className="sidebar-group">
-            <div className="sidebar-group-title">{group.title}</div>
-            {group.items.map(([id,label,Icon])=>{
-              const badge=id==='library'&&summary?.games?number(summary.games):id==='ports'&&summary?.ports?number(summary.ports):'';
-              return <button key={id} type="button" className="nav-item"
-                data-nav={id} aria-label={label} aria-current={nav===id?'page':undefined} onClick={()=>navigate(id)}>
-                <Icon size={18} strokeWidth={1.7} aria-hidden="true"/>
-                <span className="nav-item-label">{label}</span>
-                {badge&&<span className="nav-item-count">{badge}</span>}
-              </button>;
-            })}
-          </div>)}
+          {NAV.map(([id,label,Icon])=>{
+            const current=nav===id||id==='settings'&&Boolean(tool);
+            const badge=id==='library'&&summary?number((summary.games||0)+(summary.ports||0)):'';
+            return <button key={id} type="button" className="nav-item" data-nav={id} aria-label={label} aria-current={current?'page':undefined} onClick={()=>navigate(id)}>
+              <Icon size={19} strokeWidth={1.7} aria-hidden="true"/><span className="nav-item-label">{label}</span>
+              {badge&&badge!=='0'&&<span className="nav-item-count">{badge}</span>}
+            </button>;
+          })}
         </nav>
         <div className="sidebar-bottom">
-          <button type="button" className="nav-item" aria-label="Ajustes" aria-current={nav==='settings'?'page':undefined} onClick={()=>navigate('settings')}>
-            <Settings2 size={19} aria-hidden="true"/><span>Ajustes</span>
-          </button>
           <div className="library-path">
             <HardDrive size={16} aria-hidden="true"/>
-            <div><b>Biblioteca local</b><small title={settings?.root}>{settings?.root||'Buscando biblioteca…'}</small></div>
+            <div><b>Tus juegos están en</b><small title={settings?.root}>{settings?.root||'Buscando biblioteca…'}</small></div>
           </div>
           <button type="button" className="about-button" onClick={()=>setDocument({
             title:'Acerca de Deckstop',
@@ -251,15 +227,15 @@ function App(){
       <section className="workspace">
         <header className="app-toolbar">
           <div className="toolbar-content">
-            {tool&&<button className="breadcrumb" type="button" onClick={()=>navigate('tools')}><ChevronLeft size={17} aria-hidden="true"/> Herramientas</button>}
+            {tool&&<button className="breadcrumb" type="button" onClick={()=>{setSettingsTab('tools');navigate('settings');}}><ChevronLeft size={17} aria-hidden="true"/> Ajustes</button>}
             {searchable&&<label className="global-search">
               <Search size={18} aria-hidden="true"/>
-              <input id="global-search" placeholder={nav==='ports'?'Buscar ports…':'Buscar en la colección…'} value={search} onChange={e=>setSearch(e.target.value)} aria-label={nav==='ports'?'Buscar ports':'Buscar en la colección'}/>
+              <input id="global-search" placeholder={nav==='ports'?'Buscar un port…':nav==='library'?'Buscar un juego…':'Buscar en la colección…'} value={search} onChange={e=>setSearch(e.target.value)} aria-label={nav==='ports'?'Buscar ports':'Buscar en la colección'}/>
               {search?<IconBtn icon={X} label="Borrar búsqueda" onClick={()=>setSearch('')}/>:<kbd>Ctrl K</kbd>}
             </label>}
             <div className="toolbar-actions">
-              <IconBtn icon={RefreshCw} label="Actualizar inventario" disabled={active?.type==='scan'} onClick={()=>act('scan',{},'Actualizando el inventario')}/>
-              <Btn icon={Plus} onClick={()=>setImporting(true)}>Importar</Btn>
+              <IconBtn icon={RefreshCw} label="Volver a buscar juegos" disabled={active?.type==='scan'} onClick={()=>act('scan',{},'Buscando juegos…')}/>
+              <Btn icon={Plus} onClick={()=>void addFolder()}>Agregar carpeta</Btn>
             </div>
           </div>
           <div className="window-controls">
@@ -283,6 +259,7 @@ function App(){
     {cover&&<CoverModal target={cover} onClose={()=>setCover(null)}/>}
     {port&&<PortModal p={port} onClose={()=>setPort(null)}/>}
     {file&&<FileModal key={file.id} f={file} onClose={()=>setFile(null)}/>}
+    {platformFor&&<PlatformModal f={platformFor} onClose={()=>setPlatformFor(null)}/>}
     {importing&&<ImportModal onClose={()=>setImporting(false)}/>}
     {focus&&<FocusDialog target={focus} Modal={Modal} close={()=>setFocus(null)}/>}
     {deckSend&&<SendGameDialog game={deckSend} Modal={Modal} onClose={()=>setDeckSend(null)} onFindCompatible={title=>{setDeckSend(null);setPort(null);setFile(null);setFilter("ports","tab","explore");setFilter("ports","provider","main");setFilter("ports","os","linux");setFilter("ports","platform","");setFilter("ports","search",splitGameAndPort(title).gameTitle);navigate("ports");}}/>}
@@ -291,97 +268,175 @@ function App(){
 }
 
 function Home(){
-  const {setNav,act,setFocus,busy}=useApp();
+  const {setNav,act,setFocus,busy,summary,settings,setFilter,addFolder}=useApp();
   const {data,error,reload}=useData('recentGames');
+  const library=useData('library',{limit:12});
   const target=(game:PlayedGame)=>game.kind==='port'?{portId:game.id}:{fileId:game.id};
+  const open=(section:string,kind?:string)=>{if(kind)setFilter('library','kind',kind);setNav(section);};
   if(error)return <ErrorBox text={error} retry={reload}/>;
-  return <LauncherHome recent={data} launching={busy.includes('launch')} onBrowse={setNav}
+  const counts=library.data?.counts;
+  const scan=summary?.jobs?.find((job:A)=>job.type==='scan'&&['activo','pausado'].includes(job.status));
+  if(data?.length)return <LauncherHome recent={data} launching={busy.includes('launch')} onBrowse={section=>setNav(section)}
     onPlay={game=>act('launch',target(game),'Juego abierto')}
-    onFocus={game=>setFocus({title:game.title,...target(game)})}/>;
+    onFocus={game=>setFocus({title:game.title,...target(game)})}>
+    {counts?.unknown>0&&<UnknownNotice count={counts.unknown} onOpen={()=>open('library','unknown')}/>}
+  </LauncherHome>;
+  if(!counts||!data)return <Loading text="Leyendo tu biblioteca…"/>;
+  return <div className="launcher-home">
+    <PageHead title={scan&&!counts.all?'Buscando tus juegos…':counts.all?'Tus juegos están listos':'Todavía no encontramos juegos'}
+      description={scan&&!counts.all?'Puede tardar unos minutos si la carpeta es grande. No se mueve ni se cambia ningún archivo.'
+        :counts.all?`Encontramos ${number(counts.roms)} ${counts.roms===1?'juego':'juegos'} para emulador y ${number(counts.ports)} ${counts.ports===1?'port':'ports'}.`
+        :`Miramos en ${settings?.root||'tu carpeta'} y no había juegos que reconozcamos.`}/>
+    {scan&&<div className="notice" role="status"><LoaderCircle size={18} className="spin" aria-hidden="true"/><span className="path-ellipsis">{scan.message}</span></div>}
+    {counts.unknown>0&&<UnknownNotice count={counts.unknown} onOpen={()=>open('library','unknown')}/>}
+    <div className="browse-shelves start-steps">
+      {counts.all>0?<>
+        <button type="button" onClick={()=>open('library','all')}><span className="shelf-icon"><Play size={21} aria-hidden="true"/></span><span><strong>Jugar en esta PC</strong><small>Elegí un juego y tocá Jugar.</small></span><ArrowRight size={18} aria-hidden="true"/></button>
+        <button type="button" onClick={()=>open('deck')}><span className="shelf-icon"><Send size={21} aria-hidden="true"/></span><span><strong>Pasarlos a la Steam Deck</strong><small>Opcional. Por tu red, sin cables ni pendrives.</small></span><ArrowRight size={18} aria-hidden="true"/></button>
+      </>:!scan&&<button type="button" onClick={()=>void addFolder()}><span className="shelf-icon"><FolderOpen size={21} aria-hidden="true"/></span><span><strong>Elegir otra carpeta</strong><small>Mostranos dónde están tus juegos.</small></span><ArrowRight size={18} aria-hidden="true"/></button>}
+      <button type="button" onClick={()=>open('ports')}><span className="shelf-icon"><Download size={21} aria-hidden="true"/></span><span><strong>Conseguir ports</strong><small>Juegos adaptados para PC, sin emulador.</small></span><ArrowRight size={18} aria-hidden="true"/></button>
+    </div>
+    {library.data.items.length>0&&<section><h2 className="subheading">Tu colección</h2><LibraryGrid items={library.data.items}/></section>}
+  </div>;
+}
+function UnknownNotice({count,onOpen}:A){
+  return <div className="notice unknown-notice"><Disc3 size={19} aria-hidden="true"/><span>{count===1?'Hay un juego y no sabemos de qué consola es.':`Hay ${number(count)} juegos y no sabemos de qué consola son.`}</span><Btn onClick={onOpen}>Elegir consola</Btn></div>;
 }
 
-function ToolsPage(){
-  const {setNav}=useApp();
-  return <>
-    <PageHead title="Herramientas" description="Configurá y mantené tu colección."/>
-    <div className="tools-grid">
-      {TOOLS.map(([id,name,Icon,description])=><button key={id} type="button" onClick={()=>setNav(id)}>
-        <span className="shelf-icon"><Icon size={21} aria-hidden="true"/></span>
-        <span><strong>{name}</strong><small>{description}</small></span><ArrowRight size={17} aria-hidden="true"/>
-      </button>)}
+function LibraryCard({item}:A){
+  const {setPort,setFile,setPlatformFor,act,setDeckSend,setNav,version}=useApp();
+  const port=item.kind==='port';
+  const unknown=item.platform==='otros';
+  const {gameTitle,portName}=port?splitGameAndPort(item.title):{gameTitle:item.title,portName:''};
+  const playable=port?Boolean(item.launcherId):!unknown;
+  const noEmulator=item.missingLabel==='Falta emulador';
+  const badge=port&&item.updateAvailable?'Actualización disponible':item.missingLabel;
+  const favorite=()=>port?act('favoritePort',{id:item.id,value:!item.favorite}):act('favorite',{id:item.id,value:!item.favorite});
+  return <article className="game-card library-card">
+    <button className="game-cover" aria-label={'Ver '+gameTitle} onClick={()=>port?setPort(item):setFile(item)}>
+      <Poster src={port?item.art:'todoart://art/'+(item.artId||item.id)+'?v='+version} title={gameTitle} platform={unknown?'¿Qué consola?':item.platform}/>
+    </button>
+    <div className="game-info">
+      <span className="library-kind">{port?'Port'+(portName?' · '+portName:''):unknown?'Consola sin elegir':platformNames[item.platform]||item.platform}</span>
+      <h3 title={gameTitle}>{gameTitle}</h3>
+      {badge&&!unknown&&!noEmulator&&<Badge tone="amber" icon={port&&item.updateAvailable?RefreshCw:TriangleAlert} title={item.missingReason}>{badge}</Badge>}
+      <div className="library-actions">
+        {unknown?<Btn kind="primary" onClick={()=>setPlatformFor(item)}>Elegir consola</Btn>
+          :noEmulator?<Btn title={item.missingReason} onClick={()=>setNav('emulators')}>Elegir emulador</Btn>
+          :playable?<Btn kind="primary" icon={Play} aria-label={'Jugar '+gameTitle} onClick={()=>act('launch',port?{portId:item.id}:{fileId:item.id},'Juego abierto')}>Jugar</Btn>
+          :<Btn onClick={()=>setPort(item)}>Preparar</Btn>}
+        {!unknown&&!noEmulator&&<IconBtn icon={Send} label={'Enviar '+gameTitle+' a Steam Deck'} onClick={()=>setDeckSend(port?{portId:item.id}:{fileId:item.id})}/>}
+        <button type="button" className="icon-btn" aria-label={(item.favorite?'Quitar de favoritos: ':'Agregar a favoritos: ')+gameTitle} title={item.favorite?'Quitar de favoritos':'Agregar a favoritos'} aria-pressed={!!item.favorite} onClick={favorite}><Heart size={17} fill={item.favorite?'currentColor':'none'} aria-hidden="true"/></button>
+      </div>
     </div>
+  </article>;
+}
+const LibraryGrid=({items}:A)=><div className="games-grid library-grid">{items.map((item:A)=><LibraryCard key={item.kind+item.id} item={item}/>)}</div>;
+
+function LibraryPage(){
+  const {search,setSearch,setPort,setFile,setPlatformFor,setDeckSend,setFocus,act,version,summary,addFolder,setNav,settings}=useApp();
+  const [kind,setKind]=useStoredFilter('library','kind','all');
+  const [platform,setPlatform]=useStoredFilter('library','platform','');
+  const [view,setView]=useStoredFilter('library','view','grid');
+  const [offset,setOffset]=useState(0);
+  const query=useDebounce(search.trim());
+  useEffect(()=>setOffset(0),[query,kind,platform]);
+  const {data,loading,error,reload}=useData('library',{kind,platform:['ports','updates','unknown'].includes(kind)?'':platform,search:query,offset,limit:36});
+  const counts=data?.counts;
+  const chips=[['all','Todos',counts?.all],['roms','Con emulador',counts?.roms],['ports','Ports',counts?.ports],['favorites','Favoritos',counts?.favorites],
+    ...(counts?.updates||kind==='updates'?[['updates','Con actualización',counts?.updates]]:[]),...(counts?.unknown||kind==='unknown'?[['unknown','Sin consola',counts?.unknown]]:[])];
+  const clear=()=>{setSearch('');setKind('all');setPlatform('');};
+  const scanning=summary?.jobs?.some((job:A)=>job.type==='scan'&&job.status==='activo');
+  const shelf=(item:A)=>{
+    const port=item.kind==='port',game=port?{portId:item.id}:{fileId:item.id},unknown=item.platform==='otros';
+    return {id:item.kind+item.id,title:item.title,art:port?item.art:'todoart://art/'+(item.artId||item.id)+'?v='+version,discArt:item.discArt,spineArt:item.spineArt,platforms:port?item.platforms:undefined,
+      platform:port?undefined:platformNames[item.platform]||item.platform,origin:port?localCaseOrigin(item):caseOrigin(item.platform),subtitle:port?item.version:bytes(item.size),updateAvailable:item.updateAvailable,
+      guideNote:port?item.requirement||item.support:`${platformNames[item.platform]||''} · ${bytes(item.size)}`,repoUrl:item.repo,missingLabel:item.missingLabel,missingReason:item.missingReason,
+      onOpen:()=>port?setPort(item):unknown?setPlatformFor(item):setFile(item),onSend:()=>setDeckSend(game),
+      onPlay:(port?item.launcherId:!unknown)?()=>act('launch',game,'Juego abierto'):undefined,onFocus:(port?item.launcherId:!unknown)?()=>setFocus({title:item.title,...game}):undefined,
+      onOpenExternal:(url:string)=>act('external',{url})};
+  };
+  return <>
+    <PageHead title="Mis juegos" description="Todo lo que tenés, en un solo lugar."/>
+    <div className="library-bar">
+      <div className="tabs" aria-label="Qué mostrar">{chips.map(([id,label,count]:A)=><button key={id} type="button" aria-pressed={kind===id} onClick={()=>setKind(id)}>{label}{count!==undefined&&<small>{number(count)}</small>}</button>)}</div>
+      {!['ports','updates','unknown'].includes(kind)&&(data?.consoles.length||0)>1&&<select aria-label="Consola" value={platform} onChange={event=>setPlatform(event.target.value)}>
+        <option value="">Todas las consolas</option>{data.consoles.map((entry:A)=><option key={entry.platform} value={entry.platform}>{entry.platform==='otros'?'Sin consola':platformNames[entry.platform]||entry.platform} ({number(entry.games)})</option>)}</select>}
+      <div className="view-switch"><IconBtn icon={Grid2X2} label="Ver carátulas" aria-pressed={view!=='shelf'} onClick={()=>setView('grid')}/><IconBtn icon={LibraryBig} label="Ver estante" aria-pressed={view==='shelf'} onClick={()=>setView('shelf')}/></div>
+    </div>
+    {error?<ErrorBox text={error} retry={reload}/>:!data?<LoadingCards label="Leyendo tus juegos…"/>:
+    data.items.length?<div className={'file-results '+(loading?'refreshing':'')}>{view==='shelf'?<PortShelf openLabel="Ver ficha" items={data.items.map(shelf)}/>:<LibraryGrid items={data.items}/>}</div>:
+    counts.all===0?<Empty title={scanning?'Buscando tus juegos…':'Todavía no hay juegos'} action={!scanning&&<div className="inline-actions"><Btn kind="primary" icon={FolderOpen} onClick={()=>void addFolder()}>Agregar una carpeta</Btn><Btn icon={Download} onClick={()=>setNav('ports')}>Conseguir ports</Btn></div>}>{scanning?'Van a aparecer acá a medida que termine la búsqueda.':`No encontramos juegos en ${settings?.root||'tu carpeta'}.`}</Empty>:
+    query?<Empty icon={Search} title={`No hay resultados para “${query}”`} action={<Btn onClick={clear}>Ver todos los juegos</Btn>}>Probá con otra parte del nombre.</Empty>:
+    kind==='favorites'?<Empty icon={Heart} title="Todavía no tenés favoritos">Tocá el corazón de un juego para encontrarlo rápido acá.</Empty>:
+    kind==='ports'?<Empty icon={Gamepad2} title="Todavía no tenés ports" action={<Btn kind="primary" icon={Download} onClick={()=>setNav('ports')}>Conseguir ports</Btn>}>Son juegos adaptados para PC que no necesitan emulador.</Empty>:
+    <Empty title="No hay juegos acá" action={<Btn onClick={clear}>Ver todos los juegos</Btn>}/>}
+    {data&&data.total>data.limit&&<div className="pagination"><span>{number(offset+1)}–{number(Math.min(offset+36,data.total))} de {number(data.total)}</span><div>
+      <Btn icon={ChevronLeft} disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-36))}>Anterior</Btn><Btn disabled={offset+36>=data.total} onClick={()=>setOffset(offset+36)}>Siguiente <ChevronRight size={16}/></Btn></div></div>}
   </>;
 }
 
-function FilesPage({resources=false,initialCategory='roms',config=false}:A){const{search,summary,act,setFile,setFocus,setDeckSend,version}=useApp();const scope=config?'bios-config':resources?'files':'library';const[category,setCategory]=useStoredFilter(scope,'category',initialCategory);const[platform,setPlatform]=useStoredFilter(scope,'platform','');const[sort,setSort]=useStoredFilter(scope,'sort','name');const[view,setView]=useStoredFilter(scope,'view',config?'list':'grid');const[favorites,setFavorites]=useStoredFilter(scope,'favorite',false);const[offset,setOffset]=useState(0);const debounced=useDebounce(search);useEffect(()=>setOffset(0),[debounced,category,platform,sort,favorites]);const{data,loading,error,reload}=useData('files',{category,platform,search:debounced,gamesOnly:category==='roms'&&!config,favorite:favorites,sort,offset,limit:36,configOnly:config,groupGames:!config&&!resources});return <><PageHead eyebrow={config?'Configuraciones':''} title={config?'Archivos de configuración':resources?'Complementos':'Juegos'} description={config?'Editá archivos de texto con respaldo y registro de cada cambio.':resources?'DLC, texturas, temas y archivos de tus juegos.':'Elegí un juego y abrilo con su emulador.'} actions={<Badge icon={Database}>{number(data?.total||0)} archivos</Badge>}/><div className="filterbar">{(resources||config)&&<label><Filter size={16}/><select aria-label="Categoría" value={category} onChange={e=>{setCategory(e.target.value);setPlatform('');}}>{(config?['configuraciones','emuladores','ports','roms','bios']:['dlc','actualizaciones','texturas','themes','multimedia','instaladores','partidas','mods','herramientas']).map(v=><option key={v} value={v}>{({roms:'ROMs',dlc:'DLC',actualizaciones:'Actualizaciones',texturas:'Texturas',themes:'Temas',multimedia:'Multimedia',sistemas:'Imágenes de sistema',bios:'BIOS',instaladores:'Instaladores',partidas:'Partidas',mods:'Mods',herramientas:'Herramientas',emuladores:'Emuladores',ports:'Ports',configuraciones:'Configuraciones'} as A)[v]}</option>)}</select></label>}{category==='roms'&&<label><select aria-label="Consola" value={platform} onChange={e=>setPlatform(e.target.value)}><option value="">Todas las consolas</option>{summary.platforms.map((p:A)=><option key={p.platform} value={p.platform}>{platformNames[p.platform]||p.platform} ({number(p.games)})</option>)}</select></label>}<button className={'filter-favorite '+(favorites?'chosen':'')} aria-pressed={favorites} onClick={()=>setFavorites(!favorites)}><Heart size={16} fill={favorites?'currentColor':'none'}/> Favoritos</button><div className="filter-spacer"/><label><select aria-label="Ordenar archivos" value={sort} onChange={e=>setSort(e.target.value)}><option value="name">Nombre A–Z</option><option value="size">Mayor tamaño</option><option value="recent">Más recientes</option></select></label><div className="view-switch"><IconBtn icon={Grid2X2} label="Vista de tarjetas" aria-pressed={view==='grid'} onClick={()=>setView('grid')}/>{category==='roms'&&!config&&!resources&&<IconBtn icon={LibraryBig} label="Vista de estante" aria-pressed={view==='shelf'} onClick={()=>setView('shelf')}/>}<IconBtn icon={List} label="Vista de lista" aria-pressed={view==='list'} onClick={()=>setView('list')}/></div></div>{error?<ErrorBox text={error} retry={reload}/>:loading&&!data?(view==='grid'?<LoadingCards label="Leyendo tus juegos…"/>:<Loading/>):data?.items.length===0?<Empty title="No hay archivos con estos filtros">Probá otro nombre o actualizá el inventario si agregaste archivos.</Empty>:<><div className={'file-results '+(loading?'refreshing':'')}>{view==='shelf'&&category==='roms'&&!config&&!resources?<PortShelf openLabel="Ver ficha" items={data?.items.map((f:A)=>({id:f.id,title:f.title,art:f.game?'todoart://art/'+(f.artId||f.id)+'?v='+version:undefined,platform:platformNames[f.platform]||f.platform,origin:caseOrigin(f.platform),subtitle:bytes(f.size)+(f.variantCount>1?` · ${f.variantCount} versiones`:''),guideNote:`${platformNames[f.platform]||f.platform} · ${f.ext.replace('.','').toUpperCase()} (${bytes(f.size)})`,status:f.ext.replace('.','').toUpperCase(),missingLabel:f.missingLabel,missingReason:f.missingReason,onOpen:()=>setFile(f),onSend:f.game?()=>setDeckSend({fileId:f.id}):undefined,onPlay:f.game?()=>act('launch',{fileId:f.id},'Juego abierto con su emulador'):undefined,onFocus:f.game?()=>setFocus({title:f.title||f.name,fileId:f.id}):undefined}))}/>:view==='grid'?<div className="games-grid">{data?.items.map((f:A)=><article className="game-card" key={f.id}><button className="game-cover" onClick={()=>setFile(f)} aria-label={'Ver '+f.title}><Poster src={f.game?'todoart://art/'+(f.artId||f.id)+'?v='+version:undefined} title={f.title} platform={f.platform}/><span className="game-format">{f.ext.replace('.','').toUpperCase()}</span></button><div className="game-info"><div className="game-platform"><PlatformIcon platform={f.platform}/>{f.missingLabel&&<Badge tone="amber" icon={TriangleAlert} title={f.missingReason||f.missingLabel}>{f.missingLabel}</Badge>}{f.variantCount>1&&<span className="badge">{f.variantCount} versiones</span>}</div><h3 title={f.title}>{f.title}</h3><div><small>{bytes(f.size)}</small><div className="game-actions">{f.game&&<IconBtn icon={Send} label={"Enviar "+f.title+" a Steam Deck"} onClick={()=>setDeckSend({fileId:f.id})}/>} {f.game&&<IconBtn icon={Play} label={'Jugar '+f.title} onClick={()=>act('launch',{fileId:f.id},'Juego abierto con su emulador')}/>}<IconBtn icon={Heart} label={f.favorite?'Quitar de favoritos':'Agregar a favoritos'} aria-pressed={!!f.favorite} onClick={()=>act('favorite',{id:f.id,value:!f.favorite})}/></div></div></div></article>)}</div>:<div className="file-table"><div className="table-head"><span>Archivo</span><span>Plataforma</span><span>Tamaño</span><span/></div>{data?.items.map((f:A)=><div className="file-row" key={f.id}><button className="file-name" onClick={()=>setFile(f)}><span className="file-icon">{config?<FileCog size={20}/>:<Disc3 size={20}/>}</span><span><b>{f.name}</b><small>{f.path}</small></span></button><span><PlatformIcon platform={f.platform}/>{f.variantCount>1&&<span className="badge">{f.variantCount} versiones</span>}</span><span className="mono">{bytes(f.size)}</span><div className="inline-actions">{f.game&&<IconBtn icon={Send} label={"Enviar "+f.title+" a Steam Deck"} onClick={()=>setDeckSend({fileId:f.id})}/>}<IconBtn icon={FolderOpen} label="Abrir ubicación" onClick={()=>act('reveal',{id:f.id})}/></div></div>)}</div>}</div><div className="pagination"><span>{number(offset+1)}–{number(Math.min(offset+36,data?.total||0))} de {number(data?.total||0)}</span><div><Btn icon={ChevronLeft} disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-36))}>Anterior</Btn><Btn disabled={offset+36>=(data?.total||0)} onClick={()=>setOffset(offset+36)}>Siguiente <ChevronRight size={16}/></Btn></div></div></>}</>;}
+function PlatformModal({f,onClose}:A){
+  const {act}=useApp();
+  const [platform,setPlatform]=useState(f.platform==='otros'?'':f.platform);
+  const [folder,setFolder]=useState(false);
+  const parent=f.path.split(/[\\/]/).at(-2);
+  return <Modal title="¿De qué consola es?" subtitle={f.title||f.name} onClose={onClose} footer={<Btn kind="primary" disabled={!platform} onClick={async()=>{const changed=await act('setPlatform',{id:f.id,platform,folder},'Consola guardada');if(changed!==null)onClose();}}>Guardar</Btn>}>
+    <label className="field">Consola<select autoFocus value={platform} onChange={event=>setPlatform(event.target.value)}><option value="">Elegí una…</option>
+      {Object.entries(platformNames).filter(([id])=>!['pc','android'].includes(id)).sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+    {f.platform==='otros'&&<label className="deck-check"><input type="checkbox" checked={folder} onChange={event=>setFolder(event.target.checked)}/> También para los demás juegos sin consola de la carpeta “{parent}”</label>}
+    <p className="helper">El archivo no se mueve ni se modifica.</p>
+  </Modal>;
+}
+
+/** Tells what an installed port still needs and puts it in place. */
+function PortNeeds({port}:A){
+  const {act,busy}=useApp();
+  const {data}=useData('portNeeds',{id:port.id});
+  const working=busy.includes('placeOriginal');
+  if(!data||data.state==='unknown')return null;
+  if(data.state==='asks')return <div className="notice subtle"><Info size={18} aria-hidden="true"/><span><b>El port te va a pedir tu copia del juego al abrirlo.</b></span></div>;
+  const formats=data.extensions?.length?data.extensions.map((ext:string)=>ext.toUpperCase()).join(' o '):'';
+  if(data.state==='ready')return <div className="notice subtle"><CheckCheck size={18} aria-hidden="true"/><span><b>Tu copia del juego ya está en su lugar.</b> {data.files.join(', ')}</span></div>;
+  const place=(value:A)=>act('placeOriginal',{id:port.id,...value},undefined);
+  return <section className="needs-card" aria-labelledby="needs-title">
+    <h3 id="needs-title"><Disc3 size={19} aria-hidden="true"/> Falta tu copia del juego</h3>
+    <p>Este port usa los archivos del juego original{formats&&<> en formato <b>{formats}</b></>}. Deckstop lo pone en la carpeta correcta y tu archivo queda donde está.</p>
+    {data.matches.length>0&&<div className="pick-list">{data.matches.map((game:A)=><button key={game.id} type="button" disabled={working} onClick={()=>void place({fileId:game.id})}><Disc3 size={20} aria-hidden="true"/><span><b>{game.title}</b><small>{platformNames[game.platform]||'Sin consola'} · {bytes(game.size)}</small></span><em>Usar este</em></button>)}</div>}
+    <Btn icon={working?LoaderCircle:FolderOpen} disabled={working} onClick={()=>void place({})}>{working?'Poniendo el juego en su lugar…':data.matches.length?'Elegir otro archivo':'Elegir archivo'}</Btn>
+  </section>;
+}
+
+function FilesPage({resources=false,initialCategory='roms',config=false}:A){const{search,summary,act,setFile,setFocus,setDeckSend,version}=useApp();const scope=config?'bios-config':resources?'files':'library';const[category,setCategory]=useStoredFilter(scope,'category',initialCategory);const[platform,setPlatform]=useStoredFilter(scope,'platform','');const[sort,setSort]=useStoredFilter(scope,'sort','name');const[view,setView]=useStoredFilter(scope,'view',config?'list':'grid');const[favorites,setFavorites]=useStoredFilter(scope,'favorite',false);const[offset,setOffset]=useState(0);const debounced=useDebounce(search);useEffect(()=>setOffset(0),[debounced,category,platform,sort,favorites]);const{data,loading,error,reload}=useData('files',{category,platform,search:debounced,gamesOnly:category==='roms'&&!config,favorite:favorites,sort,offset,limit:36,configOnly:config,groupGames:!config&&!resources});return <><PageHead eyebrow={config?'Configuraciones':''} title={config?'Archivos de configuración':resources?'Complementos':'Juegos'} description={config?'Editá archivos de texto con respaldo y registro de cada cambio.':resources?'DLC, texturas, temas y archivos de tus juegos.':'Elegí un juego y abrilo con su emulador.'} actions={<Badge icon={Database}>{number(data?.total||0)} archivos</Badge>}/><div className="filterbar">{(resources||config)&&<label><Filter size={16}/><select aria-label="Categoría" value={category} onChange={e=>{setCategory(e.target.value);setPlatform('');}}>{(config?['configuraciones','emuladores','ports','roms','bios']:['dlc','actualizaciones','texturas','themes','multimedia','instaladores','partidas','mods','herramientas']).map(v=><option key={v} value={v}>{({roms:'ROMs',dlc:'DLC',actualizaciones:'Actualizaciones',texturas:'Texturas',themes:'Temas',multimedia:'Multimedia',sistemas:'Imágenes de sistema',bios:'BIOS',instaladores:'Instaladores',partidas:'Partidas',mods:'Mods',herramientas:'Herramientas',emuladores:'Emuladores',ports:'Ports',configuraciones:'Configuraciones'} as A)[v]}</option>)}</select></label>}{category==='roms'&&<label><select aria-label="Consola" value={platform} onChange={e=>setPlatform(e.target.value)}><option value="">Todas las consolas</option>{summary.platforms.map((p:A)=><option key={p.platform} value={p.platform}>{platformNames[p.platform]||p.platform} ({number(p.games)})</option>)}</select></label>}<button className={'filter-favorite '+(favorites?'chosen':'')} aria-pressed={favorites} onClick={()=>setFavorites(!favorites)}><Heart size={16} fill={favorites?'currentColor':'none'}/> Favoritos</button><div className="filter-spacer"/><label><select aria-label="Ordenar archivos" value={sort} onChange={e=>setSort(e.target.value)}><option value="name">Nombre A–Z</option><option value="size">Mayor tamaño</option><option value="recent">Más recientes</option></select></label><div className="view-switch"><IconBtn icon={Grid2X2} label="Vista de tarjetas" aria-pressed={view==='grid'} onClick={()=>setView('grid')}/>{category==='roms'&&!config&&!resources&&<IconBtn icon={LibraryBig} label="Vista de estante" aria-pressed={view==='shelf'} onClick={()=>setView('shelf')}/>}<IconBtn icon={List} label="Vista de lista" aria-pressed={view==='list'} onClick={()=>setView('list')}/></div></div>{error?<ErrorBox text={error} retry={reload}/>:loading&&!data?(view==='grid'?<LoadingCards label="Leyendo tus juegos…"/>:<Loading/>):data?.items.length===0?<Empty title="No hay archivos de este tipo">Si agregaste archivos recién, tocá el botón de volver a buscar.</Empty>:<><div className={'file-results '+(loading?'refreshing':'')}>{view==='shelf'&&category==='roms'&&!config&&!resources?<PortShelf openLabel="Ver ficha" items={data?.items.map((f:A)=>({id:f.id,title:f.title,art:f.game?'todoart://art/'+(f.artId||f.id)+'?v='+version:undefined,platform:platformNames[f.platform]||f.platform,origin:caseOrigin(f.platform),subtitle:bytes(f.size)+(f.variantCount>1?` · ${f.variantCount} versiones`:''),guideNote:`${platformNames[f.platform]||f.platform} · ${f.ext.replace('.','').toUpperCase()} (${bytes(f.size)})`,status:f.ext.replace('.','').toUpperCase(),missingLabel:f.missingLabel,missingReason:f.missingReason,onOpen:()=>setFile(f),onSend:f.game?()=>setDeckSend({fileId:f.id}):undefined,onPlay:f.game?()=>act('launch',{fileId:f.id},'Juego abierto con su emulador'):undefined,onFocus:f.game?()=>setFocus({title:f.title||f.name,fileId:f.id}):undefined}))}/>:view==='grid'?<div className="games-grid">{data?.items.map((f:A)=><article className="game-card" key={f.id}><button className="game-cover" onClick={()=>setFile(f)} aria-label={'Ver '+f.title}><Poster src={f.game?'todoart://art/'+(f.artId||f.id)+'?v='+version:undefined} title={f.title} platform={f.platform}/><span className="game-format">{f.ext.replace('.','').toUpperCase()}</span></button><div className="game-info"><div className="game-platform"><PlatformIcon platform={f.platform}/>{f.missingLabel&&<Badge tone="amber" icon={TriangleAlert} title={f.missingReason||f.missingLabel}>{f.missingLabel}</Badge>}{f.variantCount>1&&<span className="badge">{f.variantCount} versiones</span>}</div><h3 title={f.title}>{f.title}</h3><div><small>{bytes(f.size)}</small><div className="game-actions">{f.game&&<IconBtn icon={Send} label={"Enviar "+f.title+" a Steam Deck"} onClick={()=>setDeckSend({fileId:f.id})}/>} {f.game&&<IconBtn icon={Play} label={'Jugar '+f.title} onClick={()=>act('launch',{fileId:f.id},'Juego abierto con su emulador')}/>}<IconBtn icon={Heart} label={f.favorite?'Quitar de favoritos':'Agregar a favoritos'} aria-pressed={!!f.favorite} onClick={()=>act('favorite',{id:f.id,value:!f.favorite})}/></div></div></div></article>)}</div>:<div className="file-table"><div className="table-head"><span>Archivo</span><span>Plataforma</span><span>Tamaño</span><span/></div>{data?.items.map((f:A)=><div className="file-row" key={f.id}><button className="file-name" onClick={()=>setFile(f)}><span className="file-icon">{config?<FileCog size={20}/>:<Disc3 size={20}/>}</span><span><b>{f.name}</b><small>{f.path}</small></span></button><span><PlatformIcon platform={f.platform}/>{f.variantCount>1&&<span className="badge">{f.variantCount} versiones</span>}</span><span className="mono">{bytes(f.size)}</span><div className="inline-actions">{f.game&&<IconBtn icon={Send} label={"Enviar "+f.title+" a Steam Deck"} onClick={()=>setDeckSend({fileId:f.id})}/>}<IconBtn icon={FolderOpen} label="Abrir ubicación" onClick={()=>act('reveal',{id:f.id})}/></div></div>)}</div>}</div><div className="pagination"><span>{number(offset+1)}–{number(Math.min(offset+36,data?.total||0))} de {number(data?.total||0)}</span><div><Btn icon={ChevronLeft} disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-36))}>Anterior</Btn><Btn disabled={offset+36>=(data?.total||0)} onClick={()=>setOffset(offset+36)}>Siguiente <ChevronRight size={16}/></Btn></div></div></>}</>;}
 function CoversPage(){const{search,summary,act,setCover,version}=useApp();const[kind,setKind]=useStoredFilter('covers','kind','roms'),[platform,setPlatform]=useStoredFilter('covers','platform',''),[missing,setMissing]=useStoredFilter('covers','missing',false),[offset,setOffset]=useState(0);const debounced=useDebounce(search);const stats=useData('coverStats');const files=useData('files',{category:'roms',gamesOnly:true,platform,search:debounced,missingArt:missing,limit:36,offset});const ports=useData('ports');useEffect(()=>setOffset(0),[debounced,platform,missing,kind]);const running=summary?.jobs?.some((j:A)=>j.type==='covers'&&['activo','pausado'].includes(j.status));return <><PageHead eyebrow="" title="Portadas" description="Usá las imágenes locales, completá las faltantes y elegí la portada de cada juego." actions={<Btn kind="primary" icon={running?LoaderCircle:Download} disabled={running} onClick={()=>act('coverScan',{kind:kind==='ports'?'ports':platform?'roms':'all',platform:kind==='roms'?platform:''},'Gestión de portadas iniciada. Podés pausarla en Actividad.')}>Completar faltantes</Btn>}/><div className="stats-grid three cover-stats"><div className="stat"><span>ROMs con portada vinculada</span><strong>{number(stats.data?.linked||0)}</strong></div><div className="stat"><span>ROMs por completar</span><strong>{number(stats.data?.missing||0)}</strong></div><div className="stat"><span>Ports con portada local</span><strong>{stats.data?.portsLinked||0} / {stats.data?.ports||0}</strong></div></div><div className="tabs-row"><div className="tabs"><button className={kind==='roms'?'active':''} onClick={()=>setKind('roms')}>Juegos de consola</button><button className={kind==='ports'?'active':''} onClick={()=>setKind('ports')}>Ports Windows / Linux</button></div>{kind==='roms'&&<><select aria-label="Plataforma de portadas" value={platform} onChange={e=>setPlatform(e.target.value)}><option value="">Todas las consolas</option>{summary.platforms.map((p:A)=><option key={p.platform} value={p.platform}>{platformNames[p.platform]||p.platform}</option>)}</select><label className="cover-checkbox"><input type="checkbox" checked={missing} onChange={e=>setMissing(e.target.checked)}/> Solo sin portada</label></>}</div><div className="notice subtle"><ImageIcon size={19}/><span>Primero se aprovechan las imágenes de tu colección. Para las faltantes se buscan coincidencias por título y consola en Libretro; las de ports se obtienen de Quiver y Wikipedia. Tus portadas personalizadas se conservan y quedan disponibles sin conexión.</span></div>{kind==='ports'?<div className="ports-grid">{ports.data?.filter((p:A)=>!search||p.title.toLowerCase().includes(search.toLowerCase())).map((p:A)=><PortCard key={p.id} p={p}/>)}</div>:files.error?<ErrorBox text={files.error}/>:files.loading&&!files.data?<Loading/>:<><div className="games-grid">{files.data?.items.map((f:A)=><article className="game-card" key={f.id}><button className="game-cover" aria-label={'Gestionar portada de '+f.title} onClick={()=>setCover(f.id)}><Poster src={'todoart://art/'+(f.artId||f.id)+'?v='+version} title={f.title} platform={f.platform}/><span className="game-format"><ImagePlus size={15}/></span></button><div className="game-info"><span>{platformNames[f.platform]||f.platform}</span><h3>{f.title}</h3><Btn kind="text" icon={ImagePlus} onClick={()=>setCover(f.id)}>Cambiar portada</Btn></div></article>)}</div>{!files.data?.total&&<Empty icon={ImageIcon} title="No hay juegos con esos filtros"/>}<div className="pagination"><span>{number(files.data?.total||0)} juegos</span><div><Btn disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-36))}>Anterior</Btn><Btn disabled={offset+36>=(files.data?.total||0)} onClick={()=>setOffset(offset+36)}>Siguiente</Btn></div></div></>}</>;}
 function CoverModal({target,onClose}:A){const{act,version}=useApp();const{data,loading,error}=useData('coverInfo',{target});const[busy,setBusy]=useState(false);return <Modal title="Gestionar portada" subtitle={data?.title} onClose={onClose} footer={<Btn onClick={onClose}>Listo</Btn>}>{loading&&!data?<Loading/>:error?<ErrorBox text={error}/>:<div className="cover-editor"><div className="cover-preview"><Poster src={'todoart://art/'+target+'?v='+version} title={data?.title||'Portada'}/></div><div><Badge icon={ImageIcon}>{data?.source}</Badge><h3>{data?.title}</h3><p className="helper">Elegí una imagen PNG, JPEG o WebP de hasta 10 MiB. Se guarda en multimedia/portadas; la imagen de origen se conserva.</p><div className="cover-editor-actions"><Btn kind="primary" icon={ImagePlus} disabled={busy} onClick={async()=>{setBusy(true);await act('setCover',{target},'Portada guardada');setBusy(false);}}>Elegir imagen</Btn><Btn icon={Download} onClick={()=>act('coverScan',{target,kind:data?.platform==='ports'?'ports':'roms'},'Búsqueda iniciada. Se conserva cualquier portada existente.')}>Buscar faltante</Btn><Btn icon={RotateCcw} disabled={!data?.custom} onClick={()=>act('resetCover',{target},'Portada predeterminada restaurada')}>Usar predeterminada</Btn></div>{data?.path&&<p className="path-box">{data.path}</p>}</div></div>}</Modal>;}
 const normalizeSearch=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const availableOn=(platforms:string[]|undefined,os:string)=>!os || Boolean(platforms?.some(platform=>platform.toLowerCase()===os));
 
 function PortsPage(){
-  const {search,setDocument,act,version,preferences,setFilter,setPort,setFocus,setDeckSend}=useApp();
-  const [tab,setTab]=useStoredFilter('ports','tab','local');
-  const [provider,setProvider]=useStoredFilter('ports','provider','main');
+  const {search,setDocument,act,version,preferences,setFilter}=useApp();
+  const [saved,setTab]=useStoredFilter('ports','tab','explore');
+  const tab=['explore','integration','decomps'].includes(saved)?saved:'explore';
   const [os,setOs]=useStoredFilter('ports','os','');
   const [consoleFilter,setConsoleFilter]=useStoredFilter('ports','platform','');
-  const [state,setState]=useStoredFilter('ports','state','');
-  const [localLayout,setLocalLayout]=useStoredFilter('ports','localView','shelf');
-  const [exploreLayout,setExploreLayout]=useStoredFilter('ports','exploreView','grid');
-  const layout=tab==='local'?localLayout:exploreLayout;
-  const setLayout=tab==='local'?setLocalLayout:setExploreLayout;
+  const [layout,setLayout]=useStoredFilter('ports','exploreView','grid');
   const [catalogSelected,setCatalogSelected]=useState<A>(null);
-  const {data:ports,loading,error,reload}=useData('ports');
   const debounced=useDebounce(search.trim(),300);
-  const words=normalizeSearch(search).split(/\s+/).filter(Boolean);
-  const local=(ports||[]).filter((p:A)=>availableOn(p.platforms,os)
-    && (!consoleFilter||localCaseOrigin(p)===consoleFilter||matchesPortConsole(p.consoles,consoleFilter))
-    && words.every(word=>normalizeSearch(p.title).includes(word))
-    && (state==='updates'?p.updateAvailable:state==='ready'?p.ready:state==='missing'?Boolean(p.missingLabel):true));
-  const searchableByOs=tab==='local'||tab==='explore'&&provider==='main';
-  const communitySource=tab==='decomps'?'awesome':'portintegration';
+  const source=tab==='decomps'?'awesome':'portintegration';
   const shelf=layout==='shelf';
   return <>
-    <PageHead title="Ports" description="Abrí tus instalaciones o encontrá ports nuevos. Los requisitos aparecen en la ficha de cada proyecto."
-      actions={tab==='local'&&shelf&&!!ports?.length&&<Btn icon={ImageIcon} onClick={()=>act('coverScan',{kind:'ports',spinesOnly:true},'Buscando lomos en segundo plano')}>Buscar lomos</Btn>}/>
-    <div className="tabs-row"><div className="tabs" aria-label="Vistas de ports">
-      {[['local','Mis ports'],['explore','Explorar ports'],['decomps','Decompilaciones']].map(([id,label])=>
-        <button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>
-      )}
-    </div></div>
-    <div className="port-filters">
-      {tab==='explore'&&<label>Catálogo<select value={provider} onChange={event=>setProvider(event.target.value)}>
-        <option value="main">Principal</option><option value="integration">PortIntegration</option>
-      </select></label>}
-      {searchableByOs&&<label>Consola original<select value={consoleFilter} onChange={event=>setConsoleFilter(event.target.value)}><option value="">Todas las consolas</option>{portConsoles.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
-      {searchableByOs&&<label>Sistema operativo<select value={os} onChange={event=>setOs(event.target.value)}>
-        <option value="">Todos</option><option value="windows">Windows</option><option value="linux">Linux / Steam Deck</option>
-      </select></label>}
-      {tab==='local'&&<label>Estado<select value={state} onChange={event=>setState(event.target.value)}>
-        <option value="">Todos</option><option value="ready">Preparados</option><option value="missing">Con faltantes</option><option value="updates">Con actualizaciones</option>
-      </select></label>}
-      {searchableByOs&&(os||consoleFilter||tab==='local'&&state)&&<Btn kind="text" icon={X} onClick={()=>{setOs('');setConsoleFilter('');setState('');}}>Limpiar filtros</Btn>}
-      <div className="ports-layout-switch" role="group" aria-label="Presentación de ports">
-        <Btn icon={Grid2X2} aria-pressed={!shelf} onClick={()=>setLayout('grid')}>Cuadrícula</Btn>
-        <Btn icon={LibraryBig} aria-pressed={shelf} onClick={()=>setLayout('shelf')}>Estante</Btn>
-      </div>
-      {tab==='local'&&ports&&<small className="port-result-count" role="status">{number(local.length)} de {number(ports.length)} ports</small>}
+    <PageHead title="Conseguir ports" description="Juegos adaptados para PC y Steam Deck, sin emulador. Vos ponés tu copia del juego original."/>
+    <div className="library-bar">
+      <div className="tabs" aria-label="Catálogos">{[['explore','Catálogo'],['integration','Más ports'],['decomps','En desarrollo']].map(([id,label])=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</div>
+      {tab==='explore'&&<>
+        <select aria-label="Consola original" value={consoleFilter} onChange={event=>setConsoleFilter(event.target.value)}><option value="">Todas las consolas</option>{portConsoles.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select>
+        <select aria-label="Dónde se juega" value={os} onChange={event=>setOs(event.target.value)}><option value="">PC y Steam Deck</option><option value="windows">Windows</option><option value="linux">Steam Deck / Linux</option></select>
+        {(os||consoleFilter)&&<Btn kind="text" icon={X} onClick={()=>{setOs('');setConsoleFilter('');}}>Limpiar</Btn>}
+      </>}
+      <div className="view-switch"><IconBtn icon={Grid2X2} label="Ver tarjetas" aria-pressed={!shelf} onClick={()=>setLayout('grid')}/><IconBtn icon={LibraryBig} label="Ver estante" aria-pressed={shelf} onClick={()=>setLayout('shelf')}/></div>
     </div>
-    {tab==='local'?(error?<ErrorBox text={error} retry={reload}/>:loading&&!ports?<LoadingCards label="Leyendo tus ports…" landscape/>:
-      !local.length?<Empty icon={Gamepad2} title="No hay ports con esos filtros"/>:
-      shelf?<PortShelf openLabel="Gestionar" items={local.map((p:A)=>({
-        id:p.id,title:p.title,art:p.art,discArt:p.discArt,spineArt:p.spineArt,platforms:p.platforms,origin:localCaseOrigin(p),subtitle:p.version,updateAvailable:p.updateAvailable,
-        guideNote:p.requirement||p.notes||p.support||p.version,repoUrl:p.repo,
-        status:p.sourceOnly?'Código fuente':p.ready?'Preparado':undefined,
-        missingLabel:p.missingLabel,missingReason:p.missingReason,
-        onOpen:()=>setPort(p),onSend:()=>setDeckSend({portId:p.id}),
-        onPlay:p.launcherId?()=>act('launch',{portId:p.id},'Juego abierto'):undefined,
-        onFocus:p.launcherId?()=>setFocus({title:p.title,portId:p.id}):undefined,
-        onOpenExternal:(url:string)=>act('external',{url})
-      }))}/>:<div className="ports-grid">{local.map((p:A)=><PortCard key={p.id} p={p}/>)}</div>)
-    :tab==='decomps'||provider==='integration'?
-      <CommunityCatalog key={communitySource} source={communitySource} prefs={preferences?.['community-'+communitySource]} onPreference={(field:string,value:string)=>setFilter('community-'+communitySource,field,value)} search={search} act={act} version={version} Modal={Modal} onDocument={setDocument} embedded shelf={shelf}/>
-    :<PortCatalog key={JSON.stringify([debounced,os,consoleFilter])} search={debounced} os={os} consoleFilter={consoleFilter} onSelect={setCatalogSelected} shelf={shelf}/>}
+    {tab==='explore'?<PortCatalog key={JSON.stringify([debounced,os,consoleFilter])} search={debounced} os={os} consoleFilter={consoleFilter} onSelect={setCatalogSelected} shelf={shelf}/>:
+      <CommunityCatalog key={source} source={source} prefs={preferences?.['community-'+source]} onPreference={(field:string,value:string)=>setFilter('community-'+source,field,value)} search={search} act={act} version={version} Modal={Modal} onDocument={setDocument} embedded shelf={shelf}/>}
     {catalogSelected&&<CatalogModal p={catalogSelected} initialOS={os} onClose={()=>setCatalogSelected(null)}/>}
   </>;
 }
@@ -489,20 +544,20 @@ function CatalogModal({p,onClose,initialOS}:A){
     <label className="field">Archivo<select value={chosen?.id||''} onChange={event=>setAsset(event.target.value)}>
       {assets.length?assets.map((item:A)=><option value={item.id} key={item.id}>{item.filename} · {bytes(item.size)}</option>):<option value="">Sin archivos para esta plataforma</option>}
     </select></label>
-    {location?<div className="notice subtle" role="status"><CheckCheck size={18}/><span><strong>Ya descargado.</strong> Disponible en Ports → Mis ports. Prepará los datos del juego cuando el proyecto los solicite.</span></div>
+    {location?<div className="notice subtle" role="status"><CheckCheck size={18}/><span><strong>Ya descargado.</strong> Lo encontrás en Mis juegos. Abrí su ficha para ver si le falta tu copia del juego.</span></div>
       :running?<div className="notice subtle" role="status"><LoaderCircle size={18} className="spin"/><span>{job?.message||'Preparando descarga…'}{job?.progress>0?' · '+Math.round(job.progress*100)+'%':''}</span></div>
       :failed||conflict?<div className="error-box" role="alert"><TriangleAlert size={18}/><p>{failed?job.message:'La carpeta existente está incompleta o pertenece a otro archivo de esta versión.'}</p>
         {chosen?.local?.path&&(conflict||complete)&&<Btn icon={FolderOpen} onClick={()=>act('reveal',{path:chosen.local.path})}>Ver carpeta</Btn>}</div>
       :chosen&&<div className="download-facts"><span><ShieldCheck size={17}/> {chosen.checksum?'Se comprobará SHA256':'El autor no publica checksum'}</span><code>{chosen.filename}</code></div>}
   </>}</Modal>;
 }
-function PortModal({p,onClose}:A){const{act,setCover,setDocument,refresh,setFocus,setDeckSend,version}=useApp();const[romPicker,setRomPicker]=useState(false),[rom,setRom]=useState(p.custom?.romPath||''),[busy,setBusy]=useState(false);const choose=async()=>{const f=await act('pickProgram');if(f){const r=await act('setPortLauncher',{id:p.id,path:f},'Ejecutable vinculado');if(r)refresh();}};return <Modal title={p.title} subtitle={p.ready?'Datos preparados · revisar las pruebas realizadas':'Preparación e instalación del proyecto'} onClose={onClose} wide footer={<><Btn icon={FolderOpen} onClick={()=>act('reveal',{path:p.folder})}>Abrir carpeta</Btn><Btn icon={Send} onClick={()=>setDeckSend({portId:p.id})}>Enviar a Steam Deck</Btn>{p.configuratorId!==p.launcherId&&<Btn icon={SlidersHorizontal} disabled={!(p.configuratorId||p.launcherId)} onClick={()=>act('configurePort',{id:p.id},'Configurador abierto')}>Abrir configurador</Btn>}{p.launcherId&&<Btn icon={Monitor} onClick={()=>setFocus({title:p.title,portId:p.id})}>Modo Focus</Btn>}<Btn kind="primary" icon={Play} disabled={!p.launcherId} onClick={()=>act('launch',{portId:p.id},'Juego abierto')}>Jugar</Btn></>}><div className="port-modal-cover"><Poster src={p.art} title={p.title} landscape/><div><OSBadges platforms={p.platforms} sourceOnly={p.sourceOnly}/><Btn icon={ImagePlus} onClick={()=>setCover(p.artId)}>Gestionar portada</Btn><p className="helper">Paquetes locales disponibles. La compatibilidad final depende de los requisitos del proyecto.</p></div></div><div className="port-modal-top"><div><Badge tone={p.ready?'green':p.announced?'muted':'amber'} icon={p.ready?Check:p.missingLabel?TriangleAlert:Info}>{p.ready?'Preparado':p.missingLabel|| (p.announced?'Pendiente de publicación':p.sourceOnly?'Fuente sin compilar':'Revisar datos')}</Badge><h3>Estado de esta instalación</h3><p className="description">{p.missingReason||p.status}</p></div><Gamepad2 size={60} strokeWidth={1} className="muted-icon"/></div><PortUpdates key={p.id} port={p} Btn={Btn} revision={version} onChange={refresh}/><GameSyncChoice portId={p.id}/><div className="detail-section"><h3>ROM y versión necesarias</h3><p>{p.requirement||'La región y la revisión todavía no fueron publicadas por el autor.'}</p></div><div className="detail-section"><div className="inline-between"><h3>Datos de tu colección</h3><Btn icon={Disc3} onClick={()=>setRomPicker(true)}>Asociar ROM</Btn></div>{rom?<div className="path-box">{rom}</div>:<p className="muted">Podés asociar el archivo de origen para tener su ubicación a mano.</p>}<p className="helper">Asociar la ROM registra su ruta; el importador del proyecto prepara sus datos. No se copia ni se parchea automáticamente.</p></div><div className="detail-section"><h3>Programas y documentación</h3><div className="inline-actions"><Btn icon={FileText} onClick={async()=>{setBusy(true);const text=await act('portInstructions',{id:p.id});setBusy(false);if(text)setDocument({title:p.title+' · instrucciones',text});}} disabled={busy}>Leer instrucciones</Btn><Btn icon={Monitor} onClick={choose}>Elegir ejecutable</Btn>{p.repo&&<Btn icon={ExternalLink} onClick={()=>act('external',{url:p.repo})}>Fuente original</Btn>}</div><p className="helper">{p.support||p.platforms?.join(' · ')}</p><div className="path-box">{p.folder}</div></div>{romPicker&&<RomPicker onClose={()=>setRomPicker(false)} onSelect={async(f:A)=>{const r=await act('linkRom',{id:p.id,fileId:f.id},'Ruta de ROM asociada');if(r){setRom(f.path);setRomPicker(false);}}}/>}</Modal>;}
+function PortModal({p,onClose}:A){const{act,setCover,setDocument,refresh,setFocus,setDeckSend,version}=useApp();const[romPicker,setRomPicker]=useState(false),[rom,setRom]=useState(p.custom?.romPath||''),[busy,setBusy]=useState(false);const choose=async()=>{const f=await act('pickProgram');if(f){const r=await act('setPortLauncher',{id:p.id,path:f},'Ejecutable vinculado');if(r)refresh();}};return <Modal title={p.title} onClose={onClose} wide footer={<><Btn icon={FolderOpen} onClick={()=>act('reveal',{path:p.folder})}>Abrir carpeta</Btn><Btn icon={Send} onClick={()=>setDeckSend({portId:p.id})}>Enviar a Steam Deck</Btn>{p.configuratorId&&p.configuratorId!==p.launcherId&&<Btn icon={SlidersHorizontal} onClick={()=>act('configurePort',{id:p.id},'Configurador abierto')}>Abrir configurador</Btn>}{p.launcherId&&<Btn icon={Monitor} onClick={()=>setFocus({title:p.title,portId:p.id})}>Modo Focus</Btn>}<Btn kind="primary" icon={Play} disabled={!p.launcherId} onClick={()=>act('launch',{portId:p.id},'Juego abierto')}>Jugar</Btn></>}><div className="port-modal-cover"><Poster src={p.art} title={p.title} landscape/><div><OSBadges platforms={p.platforms} sourceOnly={p.sourceOnly}/><Btn icon={ImagePlus} onClick={()=>setCover(p.artId)}>Gestionar portada</Btn></div></div>{!p.ready&&(p.missingReason||p.status)&&<p className="description">{p.missingReason||p.status}</p>}<PortNeeds port={p}/><PortUpdates key={p.id} port={p} Btn={Btn} revision={version} onChange={refresh}/><details className="deck-more"><summary>Más detalles</summary><GameSyncChoice portId={p.id}/><div className="detail-section"><h3>ROM y versión necesarias</h3><p>{p.requirement||'El autor no indicó una versión en particular.'}</p></div><div className="detail-section"><div className="inline-between"><h3>Datos de tu colección</h3><Btn icon={Disc3} onClick={()=>setRomPicker(true)}>Asociar ROM</Btn></div>{rom?<div className="path-box">{rom}</div>:<p className="muted">Podés asociar el archivo de origen para tener su ubicación a mano.</p>}<p className="helper">Asociar la ROM registra su ruta; el importador del proyecto prepara sus datos. No se copia ni se parchea automáticamente.</p></div><div className="detail-section"><h3>Programas y documentación</h3><div className="inline-actions"><Btn icon={FileText} onClick={async()=>{setBusy(true);const text=await act('portInstructions',{id:p.id});setBusy(false);if(text)setDocument({title:p.title+' · instrucciones',text});}} disabled={busy}>Leer instrucciones</Btn><Btn icon={Monitor} onClick={choose}>Elegir ejecutable</Btn>{p.repo&&<Btn icon={ExternalLink} onClick={()=>act('external',{url:p.repo})}>Fuente original</Btn>}</div>{p.support&&<p className="helper">{p.support}</p>}<div className="path-box">{p.folder}</div></div></details>{romPicker&&<RomPicker onClose={()=>setRomPicker(false)} onSelect={async(f:A)=>{const r=await act('linkRom',{id:p.id,fileId:f.id},'Ruta de ROM asociada');if(r){setRom(f.path);setRomPicker(false);}}}/>}</Modal>;}
 function RomPicker({onClose,onSelect}:A){const[query,setQuery]=useState('');const q=useDebounce(query);const{data,loading,error}=useData('files',{category:'roms',gamesOnly:true,search:q,limit:30});return <Modal title="Elegir una ROM de tu biblioteca" onClose={onClose}><label className="search-field"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Título, nombre o ruta" aria-label="Buscar ROM para el port" autoFocus/></label>{loading?<Loading/>:error?<ErrorBox text={error}/>:<div className="pick-list">{data?.items.map((f:A)=><button key={f.id} onClick={()=>onSelect(f)}><Disc3 size={20}/><span><b>{f.name}</b><small>{platformNames[f.platform]||f.platform} · {bytes(f.size)}</small></span><ChevronRight size={17}/></button>)}</div>}</Modal>;}
-function FileModal({f,onClose}:A){const{act,setCover,version,setFocus,setFile,setDeckSend}=useApp();const variants=useData('gameVariants',{id:f.id},0,f.variantCount>1);const[editing,setEditing]=useState<A>(null),[text,setText]=useState(''),[hash,setHash]=useState(f.sha256||''),[busy,setBusy]=useState(false);return <Modal title={f.title||f.name} subtitle={platformNames[f.platform]||f.category} onClose={onClose} wide footer={<><Btn icon={FolderOpen} onClick={()=>act('reveal',{id:f.id})}>Abrir ubicación</Btn>{editing?<Btn icon={Save} kind="primary" disabled={busy} onClick={async()=>{setBusy(true);const r=await act('saveConfig',{id:f.id,text,hash:editing.hash},'Configuración guardada con respaldo');if(r)setEditing(r);setBusy(false);}}>Guardar con respaldo</Btn>:f.game?<><Btn icon={Send} onClick={()=>setDeckSend({fileId:f.id})}>Enviar a Steam Deck</Btn><Btn icon={Monitor} onClick={()=>setFocus({title:f.title||f.name,fileId:f.id})}>Modo Focus</Btn><Btn icon={Play} kind="primary" onClick={()=>act('launch',{fileId:f.id},'Juego abierto con su emulador')}>Jugar</Btn></>:null}</>}><div className="file-facts"><div><span>Tamaño</span><b>{bytes(f.size)}</b></div><div><span>Formato</span><b>{f.ext.toUpperCase()}</b></div><div><span>Categoría</span><b>{f.category}</b></div></div><div className="path-box">{f.path}</div>{Boolean(f.game)&&<GameSyncChoice key={f.id} fileId={f.id}/>}{f.variantCount>1&&<label className="field">Versión del juego<select value={f.id} onChange={event=>{const chosen=variants.data?.find((entry:A)=>entry.id===event.target.value);if(chosen)setFile({...chosen,variantCount:f.variantCount,artId:f.artId});}}>
+function FileModal({f,onClose}:A){const{act,setCover,version,setFocus,setFile,setDeckSend,setPlatformFor}=useApp();const variants=useData('gameVariants',{id:f.id},0,f.variantCount>1);const[editing,setEditing]=useState<A>(null),[text,setText]=useState(''),[hash,setHash]=useState(f.sha256||''),[busy,setBusy]=useState(false);return <Modal title={f.title||f.name} subtitle={platformNames[f.platform]||f.category} onClose={onClose} wide footer={<><Btn icon={FolderOpen} onClick={()=>act('reveal',{id:f.id})}>Abrir ubicación</Btn>{editing?<Btn icon={Save} kind="primary" disabled={busy} onClick={async()=>{setBusy(true);const r=await act('saveConfig',{id:f.id,text,hash:editing.hash},'Configuración guardada con respaldo');if(r)setEditing(r);setBusy(false);}}>Guardar con respaldo</Btn>:f.game?<><Btn icon={Send} onClick={()=>setDeckSend({fileId:f.id})}>Enviar a Steam Deck</Btn><Btn icon={Monitor} onClick={()=>setFocus({title:f.title||f.name,fileId:f.id})}>Modo Focus</Btn><Btn icon={Play} kind="primary" onClick={()=>act('launch',{fileId:f.id},'Juego abierto con su emulador')}>Jugar</Btn></>:null}</>}><div className="file-facts"><div><span>Tamaño</span><b>{bytes(f.size)}</b></div><div><span>Formato</span><b>{f.ext.toUpperCase()}</b></div><div><span>Categoría</span><b>{f.category}</b></div></div><div className="path-box">{f.path}</div>{Boolean(f.game)&&<GameSyncChoice key={f.id} fileId={f.id}/>}{f.variantCount>1&&<label className="field">Versión del juego<select value={f.id} onChange={event=>{const chosen=variants.data?.find((entry:A)=>entry.id===event.target.value);if(chosen)setFile({...chosen,variantCount:f.variantCount,artId:f.artId});}}>
 {variants.data?.length?variants.data.map((entry:A)=><option key={entry.id} value={entry.id}>{entry.name} · {entry.path.split(/[\\\\/]/).slice(-2,-1)[0]}</option>):<option value={f.id}>{f.name}</option>}
-</select></label>}{f.game&&<div className="file-cover-section"><Poster src={'todoart://art/'+(f.artId||f.id)+'?v='+version} title={f.title}/><div><h3>{platformNames[f.platform]||f.platform}</h3><p className="helper">{f.platform==='pc'?'Juego de PC: el sistema depende de su ejecutable.':'ROM de consola. En Windows o Linux se utiliza un emulador compatible.'}</p><Btn icon={ImagePlus} onClick={()=>setCover(f.id)}>Gestionar portada</Btn></div></div>}{editing?<><label className="field">Contenido<textarea className="config-editor" value={text} onChange={e=>setText(e.target.value)} spellCheck={false}/></label><p className="helper">Si el archivo cambió fuera del gestor, no se sobrescribe. Podés restaurar la copia anterior desde Actividad.</p></>:<div className="inline-actions detail-section"><Btn icon={FileCog} onClick={async()=>{const r=await act('readConfig',{id:f.id});if(r){setEditing(r);setText(r.text);}}}>Editar como configuración</Btn><Btn icon={ShieldCheck} disabled={busy} onClick={async()=>{setBusy(true);const h=await act('verifyFile',{id:f.id},'Huella SHA256 calculada');if(h)setHash(h);setBusy(false);}}>Calcular SHA256</Btn></div>}{hash&&<div className="detail-section"><h3>SHA256</h3><code className="hash-block">{hash}</code><p className="helper">Identifica el contenido del archivo. No certifica su origen ni sustituye el checksum del autor.</p></div>}</Modal>;}
-function EmulatorsPage(){const{act,summary}=useApp();const{data,loading,error}=useData('launchers');const[adding,setAdding]=useState(false),[link,setLink]=useState<A>(null),[platform,setPlatform]=useState('');const emulators=(data||[]).filter((p:A)=>p.kind==='emulator');return <><PageHead eyebrow="" title="Emuladores" description="Registrá programas reales y elegí con cuál abrir cada plataforma." actions={<><Btn icon={Search} onClick={()=>act('discoverEmulators',{},'Búsqueda de emuladores completada')}>Detectar en carpetas</Btn><Btn kind="primary" icon={Plus} onClick={()=>setAdding(true)}>Agregar emulador</Btn></>}/>{error?<ErrorBox text={error}/>:loading&&!data?<Loading/>:emulators.length?<div className="emulators-grid">{emulators.map((e:A)=><article className="panel emulator-card" key={e.id}><div className="emulator-heading"><span className="emulator-symbol"><Monitor size={30}/></span><Badge tone={e.exists?'green':'amber'}>{e.exists?'Disponible':'Ruta no encontrada'}</Badge></div><h3>{e.name}</h3><OSBadges platforms={[e.path.toLowerCase().endsWith('.appimage')||e.path.toLowerCase().endsWith('.sh')?'linux':'windows']}/><p>{platformNames[e.platform]||e.platform||'Sin plataforma asignada'}</p><small className="path-ellipsis" title={e.path}>{e.path}</small><div className="inline-actions"><Btn icon={Play} disabled={!e.exists} onClick={()=>act('launch',{launcherId:e.id},'Emulador abierto')}>Abrir</Btn><Btn icon={Layers3} onClick={()=>{setLink(e);setPlatform(e.platform||summary.platforms[0]?.platform||'');}}>Asignar plataforma</Btn></div></article>)}</div>:<Empty icon={Monitor} title="No hay emuladores registrados" action={<Btn icon={Search} onClick={()=>act('discoverEmulators',{},'Detección terminada')}>Buscar en emuladores/</Btn>}>Los programas permanecen en sus carpetas. Después elegís qué plataforma abrir con cada uno.</Empty>}{adding&&<LauncherModal onClose={()=>setAdding(false)}/>} {link&&<Modal title={'Asignar '+link.name} onClose={()=>setLink(null)} footer={<Btn kind="primary" onClick={async()=>{const ok=await act('assignEmulator',{platform,id:link.id},'Emulador asignado');if(ok)setLink(null);}}>Guardar asignación</Btn>}><label className="field">Plataforma<select value={platform} onChange={e=>setPlatform(e.target.value)}>{summary.platforms.map((p:A)=><option value={p.platform} key={p.platform}>{platformNames[p.platform]||p.platform}</option>)}</select></label><p className="helper">El botón Jugar de esa plataforma usará este programa y le pasará la ruta de la ROM.</p></Modal>}</>;}
-function LauncherModal({onClose}:A){const{act,summary}=useApp();const[name,setName]=useState(''),[path,setPath]=useState(''),[args,setArgs]=useState('{rom}'),[platform,setPlatform]=useState('');return <Modal title="Agregar un emulador" onClose={onClose} footer={<Btn kind="primary" disabled={!name||!path} onClick={async()=>{const id=await act('registerLauncher',{name,path,args,platform,kind:'emulator'},'Emulador registrado');if(id){if(platform)await act('assignEmulator',{platform,id});onClose();}}}>Guardar emulador</Btn>}><label className="field">Nombre<input value={name} onChange={e=>setName(e.target.value)} placeholder="Por ejemplo, DuckStation"/></label><div className="field"><label>Programa</label><div className="input-action"><input readOnly value={path} placeholder="Elegí el .exe dentro de TodoJuegos"/><Btn icon={FolderOpen} onClick={async()=>{const p=await act('pickProgram');if(p){setPath(p);if(!name)setName(p.split(/[\\/]/).at(-1).replace(/\.exe$/i,''));}}}>Elegir</Btn></div></div><label className="field">Plataforma<select value={platform} onChange={e=>setPlatform(e.target.value)}><option value="">Asignar más tarde</option>{summary.platforms.map((p:A)=><option key={p.platform} value={p.platform}>{platformNames[p.platform]||p.platform}</option>)}</select></label><label className="field">Argumentos<input value={args} onChange={e=>setArgs(e.target.value)} className="mono"/><small>Usá {'{rom}'} para la ruta del juego y {'{root}'} para la biblioteca. Los argumentos con espacios van entre comillas.</small></label></Modal>;}
+</select></label>}{f.game&&<div className="file-cover-section"><Poster src={'todoart://art/'+(f.artId||f.id)+'?v='+version} title={f.title}/><div><h3>{platformNames[f.platform]||f.platform}</h3><p className="helper">{f.platform==='pc'?'Juego de PC: el sistema depende de su ejecutable.':'ROM de consola. En Windows o Linux se utiliza un emulador compatible.'}</p><div className="inline-actions"><Btn icon={ImagePlus} onClick={()=>setCover(f.id)}>Gestionar portada</Btn><Btn icon={Disc3} onClick={()=>{setFile(null);setPlatformFor(f);}}>{f.platform==='otros'?'Elegir consola':'Cambiar consola'}</Btn></div></div></div>}{editing?<><label className="field">Contenido<textarea className="config-editor" value={text} onChange={e=>setText(e.target.value)} spellCheck={false}/></label><p className="helper">Si el archivo cambió fuera del gestor, no se sobrescribe. Podés restaurar la copia anterior desde Actividad.</p></>:<div className="inline-actions detail-section"><Btn icon={FileCog} onClick={async()=>{const r=await act('readConfig',{id:f.id});if(r){setEditing(r);setText(r.text);}}}>Editar como configuración</Btn><Btn icon={ShieldCheck} disabled={busy} onClick={async()=>{setBusy(true);const h=await act('verifyFile',{id:f.id},'Huella SHA256 calculada');if(h)setHash(h);setBusy(false);}}>Calcular SHA256</Btn></div>}{hash&&<div className="detail-section"><h3>SHA256</h3><code className="hash-block">{hash}</code><p className="helper">Identifica el contenido del archivo. No certifica su origen ni sustituye el checksum del autor.</p></div>}</Modal>;}
+function EmulatorsPage(){const{act,summary}=useApp();const{data,loading,error}=useData('launchers');const[adding,setAdding]=useState(false),[link,setLink]=useState<A>(null),[platform,setPlatform]=useState('');const emulators=(data||[]).filter((p:A)=>p.kind==='emulator');return <><PageHead eyebrow="" title="Emuladores" description="Elegí con qué programa se abren los juegos de cada consola." actions={<><Btn icon={Search} onClick={()=>act('scan',{},'Buscando emuladores en tus carpetas…')}>Detectar en carpetas</Btn><Btn kind="primary" icon={Plus} onClick={()=>setAdding(true)}>Agregar emulador</Btn></>}/>{error?<ErrorBox text={error}/>:loading&&!data?<Loading/>:emulators.length?<div className="emulators-grid">{emulators.map((e:A)=><article className="panel emulator-card" key={e.id}><div className="emulator-heading"><span className="emulator-symbol"><Monitor size={30}/></span><Badge tone={e.exists?'green':'amber'}>{e.exists?'Disponible':'Ruta no encontrada'}</Badge></div><h3>{e.name}</h3><OSBadges platforms={[e.path.toLowerCase().endsWith('.appimage')||e.path.toLowerCase().endsWith('.sh')?'linux':'windows']}/><p>{platformNames[e.platform]||e.platform||'Sin plataforma asignada'}</p><small className="path-ellipsis" title={e.path}>{e.path}</small><div className="inline-actions"><Btn icon={Play} disabled={!e.exists} onClick={()=>act('launch',{launcherId:e.id},'Emulador abierto')}>Abrir</Btn><Btn icon={Layers3} onClick={()=>{setLink(e);setPlatform(e.platform||summary.platforms[0]?.platform||'');}}>Asignar plataforma</Btn></div></article>)}</div>:<Empty icon={Monitor} title="No hay emuladores registrados" action={<Btn icon={Search} onClick={()=>act('scan',{},'Buscando emuladores en tus carpetas…')}>Buscar en mis carpetas</Btn>}>Los programas permanecen en sus carpetas. Después elegís qué plataforma abrir con cada uno.</Empty>}{adding&&<LauncherModal onClose={()=>setAdding(false)}/>} {link&&<Modal title={'Asignar '+link.name} onClose={()=>setLink(null)} footer={<Btn kind="primary" onClick={async()=>{const ok=await act('assignEmulator',{platform,id:link.id},'Emulador asignado');if(ok)setLink(null);}}>Guardar asignación</Btn>}><label className="field">Plataforma<select value={platform} onChange={e=>setPlatform(e.target.value)}>{summary.platforms.map((p:A)=><option value={p.platform} key={p.platform}>{platformNames[p.platform]||p.platform}</option>)}</select></label><p className="helper">El botón Jugar de esa plataforma usará este programa y le pasará la ruta de la ROM.</p></Modal>}</>;}
+function LauncherModal({onClose}:A){const{act,summary}=useApp();const[name,setName]=useState(''),[path,setPath]=useState(''),[args,setArgs]=useState('{rom}'),[platform,setPlatform]=useState('');return <Modal title="Agregar un emulador" onClose={onClose} footer={<Btn kind="primary" disabled={!name||!path} onClick={async()=>{const id=await act('registerLauncher',{name,path,args,platform,kind:'emulator'},'Emulador registrado');if(id){if(platform)await act('assignEmulator',{platform,id});onClose();}}}>Guardar emulador</Btn>}><label className="field">Nombre<input value={name} onChange={e=>setName(e.target.value)} placeholder="Por ejemplo, DuckStation"/></label><div className="field"><label>Programa</label><div className="input-action"><input readOnly value={path} placeholder="Elegí el .exe del emulador"/><Btn icon={FolderOpen} onClick={async()=>{const p=await act('pickProgram');if(p){setPath(p);if(!name)setName(p.split(/[\\/]/).at(-1).replace(/\.exe$/i,''));}}}>Elegir</Btn></div></div><label className="field">Plataforma<select value={platform} onChange={e=>setPlatform(e.target.value)}><option value="">Asignar más tarde</option>{summary.platforms.map((p:A)=><option key={p.platform} value={p.platform}>{platformNames[p.platform]||p.platform}</option>)}</select></label><label className="field">Argumentos<input value={args} onChange={e=>setArgs(e.target.value)} className="mono"/><small>Usá {'{rom}'} para la ruta del juego y {'{root}'} para la biblioteca. Los argumentos con espacios van entre comillas.</small></label></Modal>;}
 function BiosExportPage(){
   const {act,busy}=useApp();
   const destinations=useData('biosTargets');
@@ -583,7 +638,7 @@ function AppUpdatesSection(){
       :<Btn icon={RefreshCw} disabled={checking} onClick={()=>void api('checkAppUpdate').then(v=>v&&setState(v)).catch(e=>setState({...state,status:'error',error:e.message}))}>{checking?'Buscando…':'Buscar actualización'}</Btn>}
   </div>;
 }
-function SettingsPage(){const{settings,setSettings,act,setDocument}=useApp();const[tab,setTab]=useState('general');const save=async(v:A)=>{const r=await act('saveSettings',v,tab==='appearance'?undefined:'Preferencias guardadas');if(r)setSettings(r);};return <><PageHead eyebrow="" title="Ajustes" description="Ajustá la biblioteca, la apariencia y cómo se gestionan tus archivos."/><div className="settings-layout"><div className="settings-nav">{[['general','Biblioteca',FolderOpen],['appearance','Apariencia',Sun],['protection','Protección',Shield]].map(([id,name,Icon]:A)=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}><Icon size={18}/>{name}</button>)}</div><div>{tab==='general'?<section className="panel settings-panel"><h2>Biblioteca</h2><p>Una carpeta raíz, organizada por sistemas y tipos de contenido.</p><label className="field">Biblioteca actual<div className="input-action"><input readOnly value={settings?.root||''}/><Btn icon={FolderOpen} onClick={async()=>{const r=await act('chooseRoot');if(r){setSettings(r);location.reload();}}}>Cambiar</Btn></div></label><div className="setting-row"><div><b>Actualizar inventario al abrir</b><p>El análisis trabaja en segundo plano y se puede pausar.</p></div><Toggle checked={settings?.autoScan} label="Actualizar inventario al abrir" onChange={(v:boolean)=>save({autoScan:v})}/></div><AppUpdatesSection/><div className="inline-actions"><Btn icon={Database} onClick={()=>act('exportIndex',{},'Inventario exportado')}>Exportar inventario</Btn><Btn icon={Save} onClick={()=>act('backupSettings',{},'Ajustes respaldados')}>Respaldar ajustes</Btn></div><div className="notice subtle"><Keyboard size={18}/><span><b>Ctrl K</b> para buscar · <b>Ctrl R</b> para actualizar el inventario.</span></div></section>:tab==='appearance'?<section className="panel settings-panel"><h2>Apariencia</h2><p>Tema, color de acento, densidad y tamaño del texto.</p><label className="field">Tema<div className="theme-choices">{[['black','Negro',Moon],['light','Claro',Sun],['dark','Oscuro',Moon],['system','Del sistema',Monitor]].map(([v,l,Icon]:A)=><button key={v} aria-label={l} className={settings?.theme===v?'active':''} onClick={()=>save({theme:v})}><Icon size={25}/><b>{l}</b></button>)}</div></label><div className="field"><span id="accent-label">Color de acento</span><div className="accent-choices" role="group" aria-labelledby="accent-label">{[['cyan','Celeste'],['green','Verde lima'],['violet','Violeta'],['amber','Ámbar'],['coral','Coral'],['pink','Rosa'],['blue','Azul'],['teal','Turquesa'],['silver','Plata']].map(([value,label])=><button key={value} type="button" data-swatch={value} aria-pressed={settings?.accent===value} onClick={()=>save({accent:value})}><span aria-hidden="true"/>{label}</button>)}</div></div><div className="form-grid"><label>Densidad<select value={settings?.density} onChange={e=>save({density:e.target.value})}><option value="comfortable">Cómoda</option><option value="compact">Compacta</option></select></label><label>Tamaño del texto<select value={settings?.fontSize} onChange={e=>save({fontSize:Number(e.target.value)})}><option value="14">Pequeño · 14 px</option><option value="16">Normal · 16 px</option><option value="18">Grande · 18 px</option></select></label></div><p className="helper">Las animaciones respetan la preferencia de movimiento reducido de Windows.</p></section>:tab==='protection'?<FileProtection paths={settings?.protectedPaths||[]} save={save}/> :null}</div></div></>;}
+function SettingsPage(){const{settings,setSettings,act,settingsTab:tab,setSettingsTab:setTab,setNav,setImporting,addFolder}=useApp();const save=async(v:A)=>{const r=await act('saveSettings',v,tab==='appearance'?undefined:'Preferencias guardadas');if(r)setSettings(r);};return <><PageHead eyebrow="" title="Ajustes" description="Tus carpetas, la apariencia y las herramientas para cuidar tu colección."/><div className="settings-layout"><div className="settings-nav">{[['general','Carpetas',FolderOpen],['appearance','Apariencia',Sun],['tools','Herramientas',Wrench],['protection','Protección',Shield]].map(([id,name,Icon]:A)=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}><Icon size={18}/>{name}</button>)}</div><div>{tab==='general'?<section className="panel settings-panel"><h2>Tus carpetas con juegos</h2><p>Deckstop busca juegos acá, con cualquier orden. No mueve ni cambia tus archivos.</p><ul className="folder-list"><li><FolderOpen size={18} aria-hidden="true"/><span><b>{settings?.root}</b><small>Carpeta principal. Acá se guardan los ports que bajes.</small></span><Btn onClick={async()=>{const r=await act('chooseRoot');if(r){setSettings(r);location.reload();}}}>Cambiar</Btn></li>{(settings?.folders||[]).map((folder:string)=><li key={folder}><FolderOpen size={18} aria-hidden="true"/><span><b>{folder}</b></span><Btn icon={X} onClick={async()=>{const r=await act('removeGameFolder',{folder},'Carpeta quitada. Tus archivos siguen en su lugar.');if(r)setSettings(r);}}>Quitar</Btn></li>)}</ul><Btn icon={Plus} onClick={()=>void addFolder()}>Agregar otra carpeta</Btn><div className="setting-row"><div><b>Buscar juegos nuevos al abrir</b><p>Trabaja en segundo plano mientras usás el programa.</p></div><Toggle checked={settings?.autoScan} label="Actualizar inventario al abrir" onChange={(v:boolean)=>save({autoScan:v})}/></div><AppUpdatesSection/><div className="inline-actions"><Btn icon={Database} onClick={()=>act('exportIndex',{},'Inventario exportado')}>Exportar inventario</Btn><Btn icon={Save} onClick={()=>act('backupSettings',{},'Ajustes respaldados')}>Respaldar ajustes</Btn></div><div className="notice subtle"><Keyboard size={18}/><span><b>Ctrl K</b> para buscar · <b>Ctrl R</b> para volver a buscar juegos.</span></div></section>:tab==='appearance'?<section className="panel settings-panel"><h2>Apariencia</h2><p>Tema, color de acento, densidad y tamaño del texto.</p><label className="field">Tema<div className="theme-choices">{[['black','Negro',Moon],['light','Claro',Sun],['dark','Oscuro',Moon],['system','Del sistema',Monitor]].map(([v,l,Icon]:A)=><button key={v} aria-label={l} className={settings?.theme===v?'active':''} onClick={()=>save({theme:v})}><Icon size={25}/><b>{l}</b></button>)}</div></label><div className="field"><span id="accent-label">Color de acento</span><div className="accent-choices" role="group" aria-labelledby="accent-label">{[['cyan','Celeste'],['green','Verde lima'],['violet','Violeta'],['amber','Ámbar'],['coral','Coral'],['pink','Rosa'],['blue','Azul'],['teal','Turquesa'],['silver','Plata']].map(([value,label])=><button key={value} type="button" data-swatch={value} aria-pressed={settings?.accent===value} onClick={()=>save({accent:value})}><span aria-hidden="true"/>{label}</button>)}</div></div><div className="form-grid"><label>Densidad<select value={settings?.density} onChange={e=>save({density:e.target.value})}><option value="comfortable">Cómoda</option><option value="compact">Compacta</option></select></label><label>Tamaño del texto<select value={settings?.fontSize} onChange={e=>save({fontSize:Number(e.target.value)})}><option value="14">Pequeño · 14 px</option><option value="16">Normal · 16 px</option><option value="18">Grande · 18 px</option></select></label></div><p className="helper">Las animaciones respetan la preferencia de movimiento reducido de Windows.</p></section>:tab==='tools'?<div className="tools-grid">{TOOLS.map(([id,name,Icon,description])=><button key={id} type="button" onClick={()=>setNav(id)}><span className="shelf-icon"><Icon size={21} aria-hidden="true"/></span><span><strong>{name}</strong><small>{description}</small></span><ArrowRight size={17} aria-hidden="true"/></button>)}<button type="button" onClick={()=>setImporting(true)}><span className="shelf-icon"><FolderInput size={21} aria-hidden="true"/></span><span><strong>Mover archivos a la biblioteca</strong><small>Ordená descargas sueltas dentro de tu carpeta principal.</small></span><ArrowRight size={17} aria-hidden="true"/></button></div>:tab==='protection'?<FileProtection paths={settings?.protectedPaths||[]} save={save}/> :null}</div></div></>;}
 function Toggle({checked,label,onChange}:A){return <button className={'toggle '+(checked?'on':'')} role="switch" aria-checked={!!checked} aria-label={label} onClick={()=>onChange(!checked)}><span/></button>;}
 function ImportModal({onClose}:A){const{act,summary}=useApp();const[sources,setSources]=useState<string[]>([]),[category,setCategory]=useState('roms'),[platform,setPlatform]=useState('psx'),[plan,setPlan]=useState<A>(null),[pending,setPending]=useState(false);const choose=async()=>{const files=await act('pickImport');if(files){setSources(files);setPlan(null);}};return <Modal title="Importar archivos" subtitle="Se mueven los archivos reales. No se crean accesos directos." onClose={onClose} wide footer={<><Btn onClick={onClose}>Cancelar</Btn>{plan?<Btn kind="primary" icon={MoveRight} disabled={plan.files.some((f:A)=>f.exists)||pending} onClick={async()=>{setPending(true);const id=await act('importExecute',{id:plan.id},'Importación iniciada. Seguí el progreso en Actividad.');setPending(false);if(id)onClose();}}>Mover {plan.files.length} archivos</Btn>:<Btn kind="primary" icon={ArrowRight} disabled={!sources.length||pending} onClick={async()=>{setPending(true);const p=await act('importPlan',{sources,category,platform});setPending(false);if(p)setPlan(p);}}>Revisar movimientos</Btn>}</>}>{!plan?<><button className="import-drop" onClick={choose}><FolderInput size={40} strokeWidth={1.2}/><b>{sources.length?number(sources.length)+' archivos elegidos':'Elegí los archivos que querés organizar'}</b><span>ROMs, BIOS, actualizaciones, DLC, temas o imágenes de sistema.</span><span className="btn">Seleccionar archivos</span></button><div className="form-grid"><label>Tipo de contenido<select value={category} onChange={e=>setCategory(e.target.value)}>{['roms','bios','dlc','actualizaciones','texturas','themes','instaladores','sistemas','ports','emuladores'].map(c=><option value={c} key={c}>{c}</option>)}</select></label><label>Plataforma / subcarpeta<input list="platform-options" value={platform} onChange={e=>setPlatform(e.target.value)} placeholder="psx, switch, mame…"/><datalist id="platform-options">{summary.platforms.map((p:A)=><option value={p.platform} key={p.platform}/>)}</datalist></label></div><div className="notice subtle"><Shield size={18}/><span>Se respetan las exclusiones de la biblioteca. Los archivos existentes se conservan.</span></div></>:<><div className="inline-between"><Badge tone="green">{plan.files.length} movimientos para revisar</Badge><Btn kind="text" onClick={()=>setPlan(null)}>Cambiar selección</Btn></div><p className="description">En otra unidad se comprueba el contenido antes de retirar el origen. Las operaciones completadas quedan en el historial.</p><div className="import-plan">{plan.files.map((f:A)=><div key={f.source}><div><b>{f.source.split(/[\\/]/).at(-1)}</b><Badge tone={f.exists?'red':'muted'}>{f.exists?'Ya existe':bytes(f.size)}</Badge></div><small>{f.source}</small><p><ArrowRight size={14}/>{f.destination}</p></div>)}</div></>}</Modal>;}
 function FileProtection({paths,save}:{paths:string[];save:(value:{protectedPaths:string[]})=>Promise<void>}){
@@ -620,9 +675,9 @@ function FirstRun(){
     <section className="panel first-run-panel">
       <img src={appIcon} alt="" width={56} height={56}/>
       <h1>Deckstop</h1>
-      <h2>Elegí tu biblioteca</h2>
-      <p>Usá una carpeta existente o creá una para organizar tus juegos, ports y emuladores.</p>
-      {root!==undefined&&<Btn kind="primary" icon={FolderOpen} disabled={busy} onClick={()=>void choose()}>Elegir carpeta</Btn>}
+      <h2>¿Dónde están tus juegos?</h2>
+      <p>Elegí la carpeta donde los guardás, como esté. Deckstop los encuentra solo y no mueve ni cambia ningún archivo.</p>
+      {root!==undefined&&<Btn kind="primary" icon={FolderOpen} disabled={busy} onClick={()=>void choose()}>Elegir mi carpeta</Btn>}
       {root===undefined&&<Loading text="Buscando la biblioteca…"/>}
       {error&&<p role="alert">{error}</p>}
     </section>

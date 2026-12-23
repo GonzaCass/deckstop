@@ -1,19 +1,16 @@
 import {useEffect,useState} from 'react';
-import {ChevronLeft,ChevronRight,Disc3,Gamepad2,Heart,Pencil,Play,Search,Send} from 'lucide-react';
+import {ChevronLeft,ChevronRight,Disc3,Gamepad2,Heart,Pencil,Play,Search} from 'lucide-react';
 import {api,number,platformNames} from './api';
-import type {DeckDevice,DeckEntry,DeckModal,DeckSide} from './DeckLink';
+import type {DeckDevice,DeckEntry,DeckModal} from './DeckLink';
 
 const pageSize=60;
 
-export function DeckGames({side,device,Modal,onOpen,onPlay,onSend,onRefresh}:{side:DeckSide;device:DeckDevice;Modal:DeckModal;
-  onOpen:(entry:DeckEntry)=>void;onPlay:(entry:DeckEntry)=>void;onSend:(entry:DeckEntry)=>void;onRefresh:()=>void}){
-  const searchKey='deckstop.device.search.'+side;
+export function DeckGames({device,Modal,onRefresh}:{device:DeckDevice;Modal:DeckModal;onRefresh:()=>void}){
+  const searchKey='deckstop.device.search.deck';
   const [search,setSearch]=useState(()=>sessionStorage.getItem(searchKey)||'');
-  const consoleKey='deckstop.device.console.'+side;
+  const consoleKey='deckstop.device.console.deck';
   const [consoleFilter,setConsoleFilter]=useState(()=>sessionStorage.getItem(consoleKey)||'');
   const [offset,setOffset]=useState(0);
-  const [kind,setKind]=useState<'rom'|'port'>('rom');
-  const [local,setLocal]=useState<{items:DeckEntry[];total:number;consoles?:string[]}|null>(null);
   const [rename,setRename]=useState<DeckEntry|null>(null);
   const [name,setName]=useState('');
   const [syncChoice,setSyncChoice]=useState<{folder:string;options:string[]} | null>(null);
@@ -22,16 +19,11 @@ export function DeckGames({side,device,Modal,onOpen,onPlay,onSend,onRefresh}:{si
   const [notice,setNotice]=useState('');
 
   useEffect(()=>{
-    if(side==='deck'&&!device.online)return;
+    if(!device.online)return;
     let active=true;
-    const timer=window.setTimeout(()=>{
-      const data={search,offset,kind,console:consoleFilter};
-      if(side==='pc')void api<{items:DeckEntry[];total:number;consoles?:string[]}>('localDeckCatalog',data)
-        .then(value=>{if(active)setLocal(value);}).catch(cause=>{if(active)setError((cause as Error).message);});
-      else void api('searchDeck',data).catch(cause=>{if(active)setError((cause as Error).message);});
-    },200);
+    const timer=window.setTimeout(()=>void api('searchDeck',{search,offset,console:consoleFilter}).catch(cause=>{if(active)setError((cause as Error).message);}),200);
     return()=>{active=false;window.clearTimeout(timer);};
-  },[side,device.online,search,offset,kind,consoleFilter]);
+  },[device.online,search,offset,consoleFilter]);
 
   async function gameAction(entry:DeckEntry,action:'game-favorite'|'game-rename'|'game-play'){
     setBusy(action+entry.id);setError('');setNotice('');
@@ -58,31 +50,24 @@ export function DeckGames({side,device,Modal,onOpen,onPlay,onSend,onRefresh}:{si
     finally{setBusy('');}
   }
 
-  const ready=side==='pc'?Boolean(local):device.query===search&&device.offset===offset&&device.console===consoleFilter;
-  const total=side==='pc'?local?.total||0:device.total;
-  const games=side==='pc'?local?.items||[]:device.catalog;
+  const ready=device.query===search&&device.offset===offset&&device.console===consoleFilter;
+  const {total,catalog:games,consoles}=device;
   const canManage=Boolean(device.workspace&&device.online&&!busy);
-  const consoles=side==='pc'?local?.consoles||[]:device.consoles;
 
   return <section className="deck-panel panel" aria-labelledby="deck-games-heading">
     <div className="deck-panel-head">
-      <div><h2 id="deck-games-heading">Juegos {side==='pc'?'de esta PC':'de Steam Deck'}</h2>
-        <p>{side==='pc'?'Abrí la ficha para jugar, configurar o preparar un port.':'Abrí juegos en la consola, cambiá el nombre y marcá tus favoritos.'}</p></div>
-      {ready&&(side==='pc'||device.online)&&<span className="deck-count">{number(total)} {kind==='port'&&side==='pc'?'ports':'juegos'}</span>}
+      <div><h2 id="deck-games-heading">Juegos en la Deck</h2><p>Abrilos desde acá, cambiales el nombre o marcalos como favoritos.</p></div>
+      {ready&&device.online&&<span className="deck-count">{number(total)} {total===1?'juego':'juegos'}</span>}
     </div>
-    {side==='deck'&&!device.online?<p>Conectá Deck Library para ver los juegos de tu Steam Deck.</p>:<>
-      {side==='deck'&&!device.workspace&&<p>Actualizá Deck Library para administrar los juegos desde esta PC.</p>}
+    {!device.online?<p className="deck-empty">Prendé la Steam Deck y abrí Deck Library para ver sus juegos.</p>:<>
+      {!device.workspace&&<p>Actualizá Deck Library para administrar los juegos desde esta PC.</p>}
       <div className="deck-games-tools">
-        {side==='pc'&&<div className="tabs" aria-label="Biblioteca de esta PC">
-          <button type="button" aria-pressed={kind==='rom'} className={kind==='rom'?'active':''} onClick={()=>{setKind('rom');setOffset(0);}}>Juegos de consola</button>
-          <button type="button" aria-pressed={kind==='port'} className={kind==='port'?'active':''} onClick={()=>{setKind('port');setOffset(0);}}>Ports</button>
-        </div>}
-        {(side==='deck'||kind==='rom')&&consoles.length>0&&<label className="deck-console-filter">Consola<select value={consoleFilter} onChange={event=>{sessionStorage.setItem(consoleKey,event.target.value);setConsoleFilter(event.target.value);setOffset(0);}}><option value="">Todas las consolas</option>{consoles.map(console=><option key={console} value={console}>{platformNames[console]||console}</option>)}</select></label>}
-        <label className="deck-search"><Search size={19} aria-hidden="true"/><input aria-label={side==='pc'?'Buscar en esta PC':'Buscar en Steam Deck'} placeholder={side==='pc'?'Buscar en esta PC…':'Buscar en Steam Deck…'} value={search} maxLength={100} onChange={event=>{sessionStorage.setItem(searchKey,event.target.value);setSearch(event.target.value);setOffset(0);}}/></label>
+        {consoles.length>0&&<label className="deck-console-filter">Consola<select value={consoleFilter} onChange={event=>{sessionStorage.setItem(consoleKey,event.target.value);setConsoleFilter(event.target.value);setOffset(0);}}><option value="">Todas las consolas</option>{consoles.map(console=><option key={console} value={console}>{platformNames[console]||console}</option>)}</select></label>}
+        <label className="deck-search"><Search size={19} aria-hidden="true"/><input aria-label="Buscar en Steam Deck" placeholder="Buscar en Steam Deck…" value={search} maxLength={100} onChange={event=>{sessionStorage.setItem(searchKey,event.target.value);setSearch(event.target.value);setOffset(0);}}/></label>
       </div>
       {error&&!rename&&<p className="deck-message error" role="alert">{error}</p>}
       {notice&&<p className="deck-message" role="status">{notice}</p>}
-      {!ready?<p className="helper" role="status">Buscando juegos…</p>:games.length===0?<p className="deck-empty">No hay juegos con esa búsqueda.</p>:
+      {!ready?<p className="helper" role="status">Buscando juegos…</p>:games.length===0?<p className="deck-empty">{search||consoleFilter?'Ningún juego coincide con la búsqueda.':'Todavía no hay juegos en Deck Library.'}</p>:
       <ul className="deck-games-list">
         {games.map((entry,index)=><li key={entry.id||entry.name+index}>
           <div className="deck-game-data">
@@ -90,11 +75,7 @@ export function DeckGames({side,device,Modal,onOpen,onPlay,onSend,onRefresh}:{si
             <div><strong>{entry.name}</strong>{entry.platform&&<small>{platformNames[entry.platform]||entry.platform}</small>}</div>
           </div>
           <div className="deck-actions">
-            {side==='pc'?<>
-              <button type="button" className="btn" aria-label={'Enviar '+entry.name+' a Steam Deck'} onClick={()=>onSend(entry)}><Send size={16} aria-hidden="true"/> Enviar</button>
-              <button type="button" className="btn" aria-label={'Ver ficha de '+entry.name} onClick={()=>onOpen(entry)}>Ver ficha</button>
-              {entry.playable&&<button type="button" className="btn deck-primary" aria-label={'Jugar '+entry.name+' en esta PC'} onClick={()=>onPlay(entry)}><Play size={16} aria-hidden="true"/> Jugar</button>}
-            </>:entry.id&&<>
+            {entry.id&&<>
               <button type="button" className="btn deck-icon-button" aria-label={'Favorito en Steam Deck: '+entry.name} title="Favorito en Steam Deck" aria-pressed={Boolean(entry.favorite)} disabled={!canManage} onClick={()=>void gameAction(entry,'game-favorite')}><Heart size={17} aria-hidden="true" fill={entry.favorite?'currentColor':'none'}/></button>
               <button type="button" className="btn deck-icon-button" aria-label={'Administrar '+entry.name} title="Administrar juego" disabled={!canManage} onClick={()=>void manage(entry)}><Pencil size={17} aria-hidden="true"/></button>
               <button type="button" className="btn deck-primary" aria-label={'Jugar '+entry.name+' en Steam Deck'} disabled={!canManage} onClick={()=>void gameAction(entry,'game-play')}><Play size={16} aria-hidden="true"/> En la Deck</button>
@@ -124,7 +105,7 @@ export function DeckGames({side,device,Modal,onOpen,onPlay,onSend,onRefresh}:{si
             {syncChoice.options.map(folder=><option key={folder} value={folder}>{folder}</option>)}
           </select>
         </label>
-        <p className="helper">{syncChoice.options.length?'Al abrir este juego desde Deckstop, se sincroniza la carpeta elegida antes de que arranque.':'Vinculá una carpeta en ambos equipos desde Partidas.'}</p>
+        <p className="helper">{syncChoice.options.length?'Al abrir este juego desde Deckstop, se sincroniza la carpeta elegida antes de que arranque.':'Vinculá una carpeta en ambos equipos desde Más opciones → Partidas.'}</p>
       </div>}
     </Modal>}
   </section>;
