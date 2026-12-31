@@ -1,6 +1,6 @@
 {
   "name": "todojuegos-manager",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Gestor local de ROMs, ports, emuladores y BIOS",
   "author": "TodoJuegos",
   "repository": "https://github.com/GonzaCass/deckstop.git",

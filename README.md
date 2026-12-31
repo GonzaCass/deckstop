@@ -51,6 +51,8 @@ Para una PS5 que ya abre homebrews y tiene un servidor FTP en el puerto 2121. Ab
 
 ![Homebrews con su versión y sus partidas](docs/screenshots/ps5-homebrew.png)
 
+![Los cambios de una versión antes de actualizar](docs/screenshots/ps5-changes.png)
+
 ![Partidas de cada usuario de la PS5](docs/screenshots/ps5-saves.png)
 
 ![Catálogo de homebrews para la PS5](docs/screenshots/ps5-catalog.png)
