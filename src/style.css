@@ -1931,6 +1931,11 @@
 @media(max-width:900px) {.ps5-list li > .ps5-state {text-align:start;flex-basis:100%}.ps5-list li > .ps5-buttons {justify-content:flex-start}.ps5-buttons:empty {display:none}}
 /* PS5: games for the ports */
 .ps5-games {margin-block-end:1.5rem}
+.ps5-saves {margin-block-start:1.5rem}
+.ps5-saves .tabs {flex-wrap:wrap}
+.ps5-saves .tabs button {display:inline-flex;align-items:center;gap:.35rem}
+.ps5-saves .ps5-list {max-block-size:34rem;overflow-y:auto}
+.ps5-saves .ps5-list li > .ps5-state {flex-basis:18rem}
 .ps5-games li {align-items:flex-start}
 .ps5-games li > .ps5-icon {flex:0 0 3.25rem}
 .ps5-games .ps5-options {flex:1 1 20rem;display:grid;gap:.5rem}

@@ -39,7 +39,7 @@ async function fakeConsole(files,{onRead=()=>{},refuse=()=>false,free=null,decry
     files[target]=Buffer.concat(chunks);passive.close();return control.write('226 ok\r\n');
    }
    if(verb==='PASV'){
-    passive=net.createServer();ready=new Promise(resolve=>passive.once('connection',resolve));
+    passive=net.createServer();ready=new Promise(resolve=>passive.once('connection',socket=>{socket.on('error',()=>{});resolve(socket);}));
     await new Promise(resolve=>passive.listen(0,'127.0.0.1',resolve));
     const {port}=passive.address();
     return control.write(`227 Entering Passive Mode (10,0,0,1,${port>>8},${port&255}).\r\n`);
@@ -542,4 +542,54 @@ test('PS5 vuelve a una copia exacta, guarda antes la partida actual y deshace un
  fs.writeFileSync(path.join(store.folder(key,first.id),'archivos','userdata','save','user','cking.sav'),'otra cosa');
  await assert.rejects(restore(ps5.target,store,app,first.id),/dañado/);assert.deepEqual(state(),advanced);
  for(const [name,expected] of [['save/a',true],['userdata/saves/x/b.sav',true],['save',false],['game/save/a',false],['save/prod.keys',false],['eboot.bin',false]])assert.equal(isSave(name),expected,name);
+});
+
+const Saves=require('../electron/ps5-saves.cjs');
+/** A database with these rows, as the console keeps them. */
+function database(t,sql,insert,rows){
+ const {DatabaseSync}=require('node:sqlite'),file=path.join(temporary(t),'d.db'),db=new DatabaseSync(file);
+ db.exec(sql);for(const row of rows)db.prepare(insert).run(...row);db.close();return fs.readFileSync(file);
+}
+const savedata=(t,rows)=>database(t,'CREATE TABLE savedata(title_id,dir_name,main_title,sub_title,detail,user_param,blocks,free_blocks,size_kib,system_blocks,mtime,account_id)',
+ "INSERT INTO savedata VALUES(?,?,?,'','',0,96,1,3072,0,?,'cuenta-privada')",rows);
+const ANA='1a2b3c4d',BRUNO='1a2b3c4e',of=(user,rest)=>'/user/home/'+user+'/'+rest;
+const household=t=>({
+ [of(ANA,'username.dat')]:'Ana\0\0\0\0',[of(BRUNO,'username.dat')]:'Bruno\0',[of('1a2b3c4f','username.dat')]:'Sin partidas\0',
+ [of(ANA,'savedata_prospero/PPSA00001/sdimg_UNO')]:'ana uno',[of(ANA,'savedata_prospero/PPSA00001/sdimg_sce_bu_UNO')]:'repetida',
+ [of(ANA,'savedata_prospero/PPSA00001/sdimg_DOS')]:'ana dos',[of(ANA,'savedata_prospero/PPSA00001/sdimg_sce_bu_SOLA')]:'sin original',
+ [of(ANA,'savedata_prospero/sce_backup/sdimg_X')]:'no',[of(ANA,'savedata_prospero_meta/user/PPSA00001/UNO_icon0.png')]:'dibujo',[of(ANA,'savedata_prospero_meta/user/PPSA00001/VIEJA_icon0.png')]:'otro',
+ [of(ANA,'savedata/CUSA00002/sdimg_P4')]:'ana ps4',[of(ANA,'savedata/CUSA00002/P4.bin')]:'clave',
+ [of(BRUNO,'savedata_prospero/PPSA00001/sdimg_UNO')]:'bruno uno',
+ ['/system_data/savedata_prospero/'+ANA+'/db/user/savedata.db']:savedata(t,[['PPSA00001','UNO','Capítulo 1','2026-01-02T10:00:00.00Z'],['PPSA00001','DOS','Capítulo 2','2026-01-03T10:00:00.00Z']]),
+ '/system_data/priv/mms/app.db':database(t,'CREATE TABLE tbl_contentinfo(titleId,titleName);CREATE TABLE tbl_iconinfo_0123(titleId,titleName)',"INSERT INTO tbl_iconinfo_0123 VALUES(?,?)",[['PPSA00001','Aurora']]),
+});
+test('PS5 separa las partidas de cada usuario y las copia sin escribir en la consola',async t=>{
+ const files=household(t),ps5=await fakeConsole(files);t.after(ps5.close);
+ const users=await Saves.users(ps5.target),store=new LocalSaveStore(temporary(t));
+ assert.deepEqual(users.map(user=>[user.name,user.games.map(game=>[game.platform,game.name,game.saves])]),[['Ana',[['PS5','Aurora',3],['PS4','CUSA00002',1]].sort((a,b)=>a[1].localeCompare(b[1],'es'))],['Bruno',[['PS5','Aurora',1]]]]);
+ const [ana,bruno]=users,game=ana.games.find(item=>item.platform==='PS5');
+ assert.equal(game.modified,'2026-01-03T10:00:00.00Z');assert.equal(Saves.backupState(store,game).state,'none');
+ const copy=await Saves.backup(ps5.target,store,game,ana.name);await Saves.backup(ps5.target,store,bruno.games[0],bruno.name);
+ const key=Saves.storeKey(ANA,'PPSA00001'),read=(where,id,name)=>fs.readFileSync(path.join(store.folder(where,id),'archivos',...name.split('/')),'utf8');
+ assert.deepEqual(store.manifest(key,copy.id).files.map(file=>file.path).sort(),['iconos/UNO_icon0.png','partidas/sdimg_DOS','partidas/sdimg_UNO','partidas/sdimg_sce_bu_SOLA']);
+ assert.equal(read(key,copy.id,'partidas/sdimg_UNO'),'ana uno');
+ const other=Saves.storeKey(BRUNO,'PPSA00001');assert.equal(read(other,store.list(other)[0].id,'partidas/sdimg_UNO'),'bruno uno');
+ assert.equal(store.list(key)[0].user.name,'Ana');assert.ok(!JSON.stringify(store.manifest(key,copy.id)).includes('cuenta-privada'));
+ assert.equal(Saves.backupState(store,game).state,'current');assert.equal(Saves.backupState(store,{...game,signature:'x'}).state,'changed');
+ assert.ok(!ps5.commands.some(line=>/^(?:STOR|MKD|DELE|RMD|RNFR|RNTO)/.test(line)));
+ // Only what changed is downloaded again.
+ files[of(ANA,'savedata_prospero/PPSA00001/sdimg_DOS')]='ana dos y medio';ps5.commands.length=0;
+ const next=await Saves.backup(ps5.target,store,game,ana.name);
+ assert.ok(next.created);assert.deepEqual(ps5.commands.filter(line=>/^RETR .*(?:sdimg_|icon0)/.test(line)).map(line=>line.split('/').at(-1)),['sdimg_DOS']);
+ assert.equal(read(key,next.id,'partidas/sdimg_UNO'),'ana uno');assert.equal(read(key,copy.id,'partidas/sdimg_DOS'),'ana dos');
+ assert.equal((await Saves.backup(ps5.target,store,game,ana.name)).created,false);assert.equal(store.list(key).length,2);
+});
+test('PS5 no deja copias a medias si la partida cambia, se cancela o falta espacio',async t=>{
+ const files=household(t),target=of(ANA,'savedata_prospero/PPSA00001/sdimg_UNO');let act=()=>{};
+ const ps5=await fakeConsole(files,{onRead:name=>{if(name===target)act();}});t.after(ps5.close);
+ const root=temporary(t),store=new LocalSaveStore(root),[ana]=await Saves.users(ps5.target),game=ana.games.find(item=>item.platform==='PS5'),clean=()=>assert.deepEqual(fs.readdirSync(path.join(root,Saves.storeKey(ANA,'PPSA00001'))),[]);
+ act=()=>{files[target]='otra partida';};await assert.rejects(Saves.backup(ps5.target,store,game,'Ana'),/cambió/);clean();
+ const controller=new AbortController();act=()=>controller.abort();await assert.rejects(Saves.backup(ps5.target,store,game,'Ana',{signal:controller.signal}),/cancelada/);clean();
+ await assert.rejects(store.keep(Saves.storeKey(ANA,'PPSA00001'),[{path:'a',size:1,stamp:'',read:async()=>{}}],{},{reserve:2**60}),/espacio/);clean();
+ assert.throws(()=>Saves.storeKey('../x','PPSA00001'),/no es válida/);
 });

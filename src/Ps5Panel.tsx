@@ -4,6 +4,7 @@ import {api,bytes,number} from './api';
 import type {DeckModal} from './DeckLink';
 import {Ps5Games} from './Ps5Games';
 import {Ps5Catalog} from './Ps5Catalog';
+import {Ps5Saves} from './Ps5Saves';
 import {Ps5Sites} from './Ps5Sites';
 
 type Package={token:string;filename:string;name:string;folder:string;version:string;files:number;size:number;icon:string;
@@ -175,6 +176,7 @@ export function Ps5Panel({Modal}:{Modal:DeckModal}){
   const [versions,setVersions]=useState<Ps5App|null>(null);
   const [pkg,setPkg]=useState<Package|null>(null);
   const [catalog,setCatalog]=useState(false);
+  const [searched,setSearched]=useState(false); // the two lists of the console are read one after the other
   const run=useCallback(async(name:string,work:()=>Promise<void>)=>{
     setBusy(name);setError('');setNotice('');
     try{await work();}
@@ -256,11 +258,11 @@ export function Ps5Panel({Modal}:{Modal:DeckModal}){
     {error&&!pkg&&<p className="deck-message error" role="alert">{error}</p>}
     {notice&&<p className="deck-message" role="status">{notice}</p>}
     {view?.address&&<Ps5Sites key={view.address}/>}
-    {view?.apps&&<Ps5Games apps={view.apps} Modal={Modal} disabled={Boolean(busy)} onBusy={value=>setBusy(value?'games':'')}/>}
+    {view?.apps&&<Ps5Games apps={view.apps} Modal={Modal} disabled={Boolean(busy)} onBusy={value=>{setBusy(value?'games':'');if(!value)setSearched(true);}}/>}
     {!view?!error&&<p className="helper" role="status">Cargando…</p>:!view.address?<ConnectPs5 onConnected={connected}/>:view.apps&&
     <section className="deck-panel panel" aria-labelledby="ps5-apps-heading">
       <div className="deck-panel-head">
-        <div><h2 id="ps5-apps-heading">Homebrews y partidas</h2><p>{view.checked?'Última consulta de actualizaciones: '+when(view.checked):'Las copias de partidas se guardan en esta PC.'}</p></div>
+        <div><h2 id="ps5-apps-heading">Homebrews</h2><p>{view.checked?'Última consulta de actualizaciones: '+when(view.checked):'Sus partidas son las mismas para todos los usuarios de la PS5.'}</p></div>
         <div className="deck-actions">
           <button type="button" className="btn" disabled={Boolean(busy)} onClick={()=>setCatalog(true)}><Download size={17} aria-hidden="true"/> Catálogo</button>
           <button type="button" className="btn" disabled={Boolean(busy)} onClick={()=>void pick()}><FileArchive size={17} aria-hidden="true"/> Importar .zip</button>
@@ -276,6 +278,7 @@ export function Ps5Panel({Modal}:{Modal:DeckModal}){
       {!shown.length?<p className="deck-empty">{nothing}</p>:
       <ul className="folder-list ps5-list">{shown.map(app=><AppRow key={app.id} app={app} busy={busy} progress={progress} onCopy={()=>void copy([app])} onVersions={()=>setVersions(app)}/>)}</ul>}
     </section>}
+    {view?.apps&&<Ps5Saves Modal={Modal} ready={searched} disabled={Boolean(busy)} onBusy={value=>setBusy(value?'user-saves':'')}/>}
     {pkg&&<ImportZip key={pkg.token} pkg={pkg} busy={busy==='import'} progress={progress} error={error} Modal={Modal} onInstall={target=>void install(target)} onClose={()=>setPkg(null)}/>}
     {catalog&&<Ps5Catalog Modal={Modal} onInstalled={(_name,elf)=>{if(!elf)void api<Ps5View>('loadPs5Icons').then(setView).catch(()=>{});}} onClose={()=>setCatalog(false)}/>}
     {versions&&<Versions app={versions} busy={Boolean(busy)} progress={progress} Modal={Modal} onRestore={version=>restore(versions,version)} onClose={()=>setVersions(null)}/>}

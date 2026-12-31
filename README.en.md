@@ -44,12 +44,15 @@ For a PS5 that already runs homebrew and has an FTP server on port 2121. Open **
 
 - **Juegos** (Games): send your games, BIOS files, Switch keys and firmware from this PC or the Steam Deck to the emulator or port that uses them. Reading the ones on the Deck needs Deck Library 2.6 or later.
 - **Catálogo** (Catalogue): install homebrew from [ProsperoStore](https://prosperostore.net) and `.elf` files from the list of Payload Manager. Every download is checked and nothing is replaced.
-- **Homebrews y partidas** (Homebrew and saves): see the versions, update with a `.zip` and keep copies of the saves on this PC. **Ver copias** (See copies) can go back to one; the save on the PS5 is kept first.
+- **Homebrews**: see the versions, update with a `.zip` and keep copies of their saves on this PC. **Ver copias** (See copies) can go back to one; the save on the PS5 is kept first.
+- **Partidas por usuario** (Saves by user): keep copies of the saves of your PS5 and PS4 games on this PC, apart for each user of the console. The PS5 encrypts them, so they only work for the same console and the same user, and Deckstop cannot put them back yet.
 - **Sitios de la PS5** (Pages of the PS5): open the pages that `.elf` files serve, such as the one of Payload Manager. They are remembered for the next time.
 
 ![PS5 section with its pages and emulators](docs/screenshots/ps5.png)
 
 ![Homebrew with its version and saves](docs/screenshots/ps5-homebrew.png)
+
+![Saves of each user of the PS5](docs/screenshots/ps5-saves.png)
 
 ![Homebrew catalogue for the PS5](docs/screenshots/ps5-catalog.png)
 

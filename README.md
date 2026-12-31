@@ -42,12 +42,15 @@ Para una PS5 que ya abre homebrews y tiene un servidor FTP en el puerto 2121. Ab
 
 - **Juegos:** pasá tus juegos, BIOS, claves y firmware de Switch desde esta PC o desde la Steam Deck al emulador o port que los usa. Para leer los de la Deck hace falta Deck Library 2.6 o posterior.
 - **Catálogo:** instalá homebrews de [ProsperoStore](https://prosperostore.net) y archivos `.elf` de la lista de Payload Manager. Cada descarga se comprueba y no se reemplaza nada.
-- **Homebrews y partidas:** mirá las versiones, actualizá con un `.zip` y guardá copias de las partidas en esta PC. Desde **Ver copias** podés volver a una; antes se guarda la que tiene la PS5.
+- **Homebrews:** mirá las versiones, actualizá con un `.zip` y guardá copias de sus partidas en esta PC. Desde **Ver copias** podés volver a una; antes se guarda la que tiene la PS5.
+- **Partidas por usuario:** guardá en esta PC copias de las partidas de tus juegos de PS5 y PS4, separadas por usuario de la consola. La PS5 las cifra, así que solo sirven para la misma consola y el mismo usuario, y Deckstop todavía no las devuelve.
 - **Sitios de la PS5:** abrí las páginas que levantan los `.elf`, como la de Payload Manager. Quedan guardadas para la próxima vez.
 
 ![Sección PS5 con sus sitios y emuladores](docs/screenshots/ps5.png)
 
 ![Homebrews con su versión y sus partidas](docs/screenshots/ps5-homebrew.png)
+
+![Partidas de cada usuario de la PS5](docs/screenshots/ps5-saves.png)
 
 ![Catálogo de homebrews para la PS5](docs/screenshots/ps5-catalog.png)
 

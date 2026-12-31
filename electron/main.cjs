@@ -45,7 +45,7 @@ const FolderSend=require('./deck-folder-send.cjs');
 const MirrorSync=require('./deck-mirror-sync.cjs');
 const {getSetting,setSetting}=require('./db.cjs');
 const BiosExport=require('./bios-export.cjs');
-const Ps5=require('./ps5.cjs'),Ps5Install=require('./ps5-install.cjs'),Ps5Games=require('./ps5-games.cjs'),Ps5Switch=require('./ps5-switch.cjs'),Ps5Sites=require('./ps5-sites.cjs'),Ps5Catalog=require('./ps5-catalog.cjs'),Ps5Restore=require('./ps5-restore.cjs'),Quiver=require('./quiver.cjs');
+const Ps5=require('./ps5.cjs'),Ps5Install=require('./ps5-install.cjs'),Ps5Games=require('./ps5-games.cjs'),Ps5Switch=require('./ps5-switch.cjs'),Ps5Sites=require('./ps5-sites.cjs'),Ps5Catalog=require('./ps5-catalog.cjs'),Ps5Restore=require('./ps5-restore.cjs'),Ps5Saves=require('./ps5-saves.cjs'),Quiver=require('./quiver.cjs');
 const {LocalSaveStore}=require('./save-store.cjs');
 const biosExportPlans=new WeakMap();
 const replaceApp=process.argv.find(value=>value.startsWith('--replace-app='));
@@ -450,7 +450,56 @@ async function ps5CatalogView(target){
  ps5Offers={library,host:target.host,offers:found.offers};
  return {...found,offers:found.offers.map(({source:_source,title:_title,...offer})=>offer)};
 }
+// Saved games of the console, by user. The window names a game with its key.
+let ps5SavesFound=null,ps5Saving=null;
+const ps5SaveIcon=game=>'ps5-usuario-'+game.title.toLowerCase()+'-000000000000.png';
+function ps5SavesView(){
+ const store=saveStore(),found=ps5SavesFound?.library===core&&ps5SavesFound.host===ps5Target()?.host?ps5SavesFound.users:[];
+ return found.map(user=>({id:user.id,name:user.name,games:user.games.map(({signature:_signature,...game})=>{
+  const file=ps5SaveIcon(game);let icon='';try{icon=fs.statSync(ps5IconFile(file)).size?'todoart://ps5/'+file:'';}catch{/* the initial is shown instead */}
+  return {...game,key:Ps5Saves.storeKey(game.user,game.title),icon,backup:Ps5Saves.backupState(store,{...game,signature:_signature})};
+ })}));
+}
+function ps5SavedGame(key){
+ const users=ps5SavesFound?.library===core&&ps5SavesFound.host===ps5Target()?.host?ps5SavesFound.users:[];
+ for(const user of users)for(const game of user.games)if(Ps5Saves.storeKey(game.user,game.title)===key)return {user,game};
+ throw Error('Buscá las partidas otra vez.');
+}
 const handlers={
+ findPs5Saves:()=>withPs5(async target=>{
+  const library=core,users=await Ps5Saves.users(target);
+  if(core!==library)throw Error('La biblioteca cambió. Volvé a abrir PS5.');
+  ps5SavesFound={library,host:target.host,users};return ps5SavesView();
+ }),
+ loadPs5SaveIcons:data=>withPs5(async target=>{
+  const user=ps5SavesFound?.library===core?ps5SavesFound.users.find(item=>item.id===data?.user):null,library=core;
+  const missing=(user?.games||[]).filter(game=>!fs.existsSync(ps5IconFile(ps5SaveIcon(game))));
+  if(missing.length)fs.mkdirSync(ps5IconFile(''),{recursive:true});
+  const folder=ps5IconFile('');
+  await Ps5Saves.icons(target,missing,(game,data)=>{if(core===library)fs.writeFileSync(path.join(folder,ps5SaveIcon(game)),smallIcon(data));});
+  return ps5SavesView();
+ }),
+ backupPs5UserSaves:data=>withPs5(async target=>{
+  const {user,game}=ps5SavedGame(data?.key),library=core,controller=new AbortController(),report=ps5Progress('ps5-saves');let last=0;
+  ps5Saving=controller;
+  try{
+   const result=await Ps5Saves.backup(target,saveStore(),game,user.name,{signal:controller.signal,progress:(done,total)=>{if(done<total&&Date.now()-last<150)return;last=Date.now();report(done,total);}});
+   if(result.created)library.audit('ps5','Partidas de '+game.name+' ('+user.name+') copiadas desde la PS5',{user:user.id,title:game.title,version:result.id});
+   Object.assign(game,{signature:result.signature,saves:result.saves,size:result.size});
+   return {created:result.created,view:ps5SavesView()};
+  }catch(error){
+   if(controller.signal.aborted)return {cancelled:true,view:ps5SavesView()};
+   if(error.code==='ENOSPC')return {full:error.message,view:ps5SavesView()};
+   throw error;
+  }finally{ps5Saving=null;}
+ }),
+ cancelPs5UserSaves:()=>{ps5Saving?.abort();return {};},
+ ps5UserSaveVersions:data=>{const {game}=ps5SavedGame(data?.key);return saveStore().list(Ps5Saves.storeKey(game.user,game.title)).map(({id,created,saves,size})=>({id,created,size,saves:(saves||[]).map(row=>({name:Ps5.clean(row.main_title)||row.dir_name,detail:Ps5.clean(row.sub_title),modified:row.mtime}))}));},
+ revealPs5UserSave:async data=>{
+  const {game}=ps5SavedGame(data?.key),folder=saveStore().folder(Ps5Saves.storeKey(game.user,game.title),data?.version||'');
+  if(!fs.existsSync(folder))throw Error('No se encontró esa copia.');
+  const problem=await shell.openPath(folder);if(problem)throw Error(problem);
+ },
  ps5Catalog:()=>withPs5(ps5CatalogView),
  cancelPs5Offer:()=>{if(ps5Download){ps5Download.cancelled=true;ps5Download.controller.abort();}return {};},
  installPs5Offer:data=>withPs5(async target=>{
@@ -491,7 +540,7 @@ const handlers={
    setSetting(core.db,'ps5',target);return ps5View();
   });
  },
- forgetPs5:()=>{if(ps5Work)throw Error('Esperá a que termine la tarea de la PS5.');setSetting(core.db,'ps5',null);setSetting(core.db,'ps5Updates',null);setSetting(core.db,'ps5Sites',null);ps5Apps=null;return ps5View();},
+ forgetPs5:()=>{if(ps5Work)throw Error('Esperá a que termine la tarea de la PS5.');setSetting(core.db,'ps5',null);setSetting(core.db,'ps5Updates',null);setSetting(core.db,'ps5Sites',null);ps5Apps=null;ps5SavesFound=null;return ps5View();},
  refreshPs5:()=>withPs5(async target=>{await readPs5(target);return ps5View();}),
  checkPs5Updates:()=>withPs5(async()=>{
   const library=core,apps=ps5List();
