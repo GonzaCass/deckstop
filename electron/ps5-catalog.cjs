@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {pipeline}=require('node:stream/promises');
 const {withFtp}=require('./ps5-ftp.cjs');
 const {sha256}=require('./save-store.cjs');
-const {TITLE,clean,parseJson}=require('./ps5.cjs');
+const {TITLE,clean,notesText,parseJson}=require('./ps5.cjs');
 const Install=require('./ps5-install.cjs'),{listed,removeTree}=Install;
 const APPS='https://prosperostore.net/api/v1/',PAYLOADS='https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json';
 const SOURCE=sha256(PAYLOADS).slice(0,8); // how Payload Manager calls that list
@@ -34,6 +34,19 @@ async function installedPayloads(ftp){
   found.push({id:String(meta?.id||''),file:plain(String(meta?.filename||'')),name:clean(meta?.name)||entry.name});
  }
  return found;
+}
+
+/** The project, version and file of a catalogue entry. The file has to be in a release of the project the catalogue names. */
+function reviewed(entry,title){
+ const repo=String(entry?.source_repo).replace(/^https:\/\/github\.com\//,''),url=String(entry?.artifact_url),digest=String(entry?.sha256).toLowerCase();
+ if(entry?.status!=='available'||entry.format!=='zip'||entry.titleid!==title||!/^[\w.-]+\/[\w.-]+$/.test(repo)||!HASH.test(digest)
+  ||!url.toLowerCase().startsWith(('https://github.com/'+repo+'/releases/download/').toLowerCase()))throw Error('El catálogo no trae una descarga que se pueda comprobar.');
+ return {repo,version:clean(entry.tag,60)||clean(entry.version,60),content:clean(entry.content_version,60),notes:notesText(entry.release_notes),package:{name:clean(entry.name)||title,url,digest}};
+}
+/** The time as Payload Manager writes it. */
+function stamp(now=new Date()){
+ const zone=-now.getTimezoneOffset(),two=value=>String(Math.abs(Math.trunc(value))).padStart(2,'0');
+ return new Date(now.getTime()+zone*60000).toISOString().slice(0,19)+(zone<0?'-':'+')+two(zone/60)+two(zone%60);
 }
 
 /** What can be installed. `there` is how the console calls what already has its place. */
@@ -73,20 +86,16 @@ async function install(target,offer,folder,{download,fetchJson=read,progress=()=
  };
  try{
   if(offer.kind==='elf')return await payload(target,offer,await get(offer.source.url,offer.source.checksum,'archivo.elf'),{work,manager});
-  const entry=await fetchJson(APPS+'apps/'+offer.id+'.json'),repo=String(entry?.source_repo).replace(/^https:\/\/github\.com\//,'');
-  // The file has to be in a release of the project the catalogue names, and be the one that was reviewed.
-  if(entry?.status!=='available'||entry.format!=='zip'||entry.titleid!==offer.title||!/^[\w.-]+\/[\w.-]+$/.test(repo)||!HASH.test(entry.sha256)
-   ||!String(entry.artifact_url).toLowerCase().startsWith(('https://github.com/'+repo+'/releases/download/').toLowerCase()))throw Error('El catálogo no trae una descarga que se pueda comprobar.');
-  const pkg=await Install.inspect(await get(entry.artifact_url,entry.sha256,'paquete.zip'));
+  const found=reviewed(await fetchJson(APPS+'apps/'+offer.id+'.json'),offer.title);
+  const pkg=await Install.inspect(await get(found.package.url,found.package.digest,'paquete.zip'));
   if(pkg.titleId!==offer.title)throw Error('El paquete es de otra aplicación.');
-  return await Install.install(target,{...pkg,folder:offer.title},{version:clean(entry.tag,60)||offer.version,repo,progress,...home&&{home},work});
+  return await Install.install(target,{...pkg,folder:offer.title},{version:found.version||offer.version,repo:found.repo,progress,...home&&{home},work});
  }finally{await fs.promises.rm(temporary,{recursive:true,force:true}).catch(()=>{});}
 }
 async function payload(target,offer,file,{work,manager}){
  const data=await fs.promises.readFile(file),{source}=offer;
  if(data.length>MAX_ELF||!data.subarray(0,4).equals(Buffer.from('\x7fELF','latin1')))throw Error('El archivo descargado no es un .elf.');
- const now=new Date(),zone=-now.getTimezoneOffset(),two=value=>String(Math.abs(Math.trunc(value))).padStart(2,'0');
- const meta={schema:2,kind:'repo',filename:source.filename,installed_at:new Date(now.getTime()+zone*60000).toISOString().slice(0,19)+(zone<0?'-':'+')+two(zone/60)+two(zone%60),id:offer.id,source_url:PAYLOADS,source_name:'Official Repository'};
+ const meta={schema:2,kind:'repo',filename:source.filename,installed_at:stamp(),id:offer.id,source_url:PAYLOADS,source_name:'Official Repository'};
  for(const key of ['name','version','checksum','last_update','url','source','source_direct','category','description','author','details_url'])meta[key]=String(source[key]||'');
  const base=manager+'/repo/'+offer.id+'@'+SOURCE,staged=work+'/nuevo/elf-'+offer.id;
  return withFtp({...target,timeout:60000},async ftp=>{
@@ -102,4 +111,4 @@ async function payload(target,offer,file,{work,manager}){
   return {id:offer.id,updated:false,files:1,kept:0};
  });
 }
-module.exports={load,install,APPS,PAYLOADS,SOURCE};
+module.exports={load,install,read,reviewed,stamp,list,plain,APPS,PAYLOADS,SOURCE,DELICATE,PICTURE,MAX_ELF};

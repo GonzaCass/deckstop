@@ -45,7 +45,7 @@ const FolderSend=require('./deck-folder-send.cjs');
 const MirrorSync=require('./deck-mirror-sync.cjs');
 const {getSetting,setSetting}=require('./db.cjs');
 const BiosExport=require('./bios-export.cjs');
-const Ps5=require('./ps5.cjs'),Ps5Install=require('./ps5-install.cjs'),Ps5Games=require('./ps5-games.cjs'),Ps5Switch=require('./ps5-switch.cjs'),Ps5Sites=require('./ps5-sites.cjs'),Ps5Catalog=require('./ps5-catalog.cjs'),Ps5Restore=require('./ps5-restore.cjs'),Ps5Saves=require('./ps5-saves.cjs'),Quiver=require('./quiver.cjs');
+const Ps5=require('./ps5.cjs'),Ps5Install=require('./ps5-install.cjs'),Ps5Games=require('./ps5-games.cjs'),Ps5Switch=require('./ps5-switch.cjs'),Ps5Sites=require('./ps5-sites.cjs'),Ps5Catalog=require('./ps5-catalog.cjs'),Ps5Updates=require('./ps5-updates.cjs'),Ps5Restore=require('./ps5-restore.cjs'),Ps5Saves=require('./ps5-saves.cjs'),Quiver=require('./quiver.cjs');
 const {LocalSaveStore}=require('./save-store.cjs');
 const biosExportPlans=new WeakMap();
 const replaceApp=process.argv.find(value=>value.startsWith('--replace-app='));
@@ -423,13 +423,43 @@ const ps5IconOf=app=>app.icon?Ps5.storeKey(app.id)+'-'+app.icon+'.png':'';
 function ps5IconReady(app){const name=ps5IconOf(app);try{return name&&fs.statSync(ps5IconFile(name)).size?'todoart://ps5/'+name:'';}catch{return '';}}
 const smallIcon=data=>{const image=nativeImage.createFromBuffer(data);return image.isEmpty()?Buffer.alloc(0):image.resize({width:160,quality:'best'}).toPNG();};
 function ps5View(){
- const target=ps5Target(),checked=target?getSetting(core.db,'ps5Updates',null):null,store=saveStore();
+ const target=ps5Target(),checked=target?getSetting(core.db,'ps5Updates',null):null,store=saveStore(),extra=ps5Extra();
  return {address:target?target.host+':'+target.port:null,checked:checked?.checked||null,failed:checked?.failed||0,
   apps:ps5List()?.map(app=>{
    const release=checked?.items?.[app.id];
    // The saved check may be older than the installed version.
-   return {...app,release:release?.latest?{latest:release.latest,url:release.url,state:Ps5.compare(app.version,release.latest,app.exact)}:null,icon:ps5IconReady(app),backup:Ps5.backupState(store,app)};
-  })||null};
+   return {...app,release:release?.latest?{latest:release.latest,url:release.url,notes:release.notes||'',state:Ps5Updates.stateOf(app,release)}:null,previous:Boolean(extra?.previous.includes('app/'+app.id)),icon:ps5IconReady(app),backup:Ps5.backupState(store,app)};
+  })||null,
+  elves:extra?.elves.map(({key,name,version,latest,state,origin,notes,icon,file})=>({key,name,version,latest,state,origin,notes,icon,file,previous:extra.previous.includes('elf/'+key)}))||null};
+}
+// The payloads of the console and the versions it can go back to, as they were read last.
+let ps5More=null;
+const ps5Extra=()=>ps5More?.library===core&&ps5More.host===ps5Target()?.host?ps5More:null;
+const ps5Read=(url,options)=>{const {hostname}=new URL(url);return hostname==='github.com'||hostname==='api.github.com'?Community.readRemote(url,options):Ps5Catalog.read(url);};
+async function readPs5More(target){
+ const library=core,found=await Ps5Updates.inspect(target,ps5List()||[],ps5Read);
+ if(core===library)ps5More={...found,library,host:target.host};
+}
+/** Reports a download that can be cancelled, and what comes after it. */
+function ps5Fetcher(id){
+ const report=ps5Progress(id),token=ps5Download={cancelled:false,controller:new AbortController()};let last=0;
+ const step=phase=>(done,total)=>{if(done<total&&Date.now()-last<150)return;last=Date.now();report(done,total,{phase});};
+ return {step,run:async work=>{try{return await work();}catch(error){throw token.cancelled?Error('Descarga cancelada.'):error;}finally{ps5Download=null;}},
+  download:async(asset,file)=>{ps5Download=token;const {sha256:digest}=await Quiver.download(asset,file,step('download'),token);if(token.cancelled)throw Error('Descarga cancelada.');ps5Download=null;report(0,1,{phase:'install'});return digest;}};
+}
+/** What a key of the window names: a homebrew app or a payload. */
+function ps5Item(key){
+ const text=String(key||'');
+ if(text.startsWith('app/'))return {app:ps5App(text.slice(4))};
+ const item=ps5Extra()?.elves.find(item=>'elf/'+item.key===text);
+ if(!item)throw Error('Buscá actualizaciones otra vez.');
+ return {item};
+}
+/** Read again what a change on the console may have altered. The change is done even if this fails. */
+async function ps5Changed(target){
+ let problem='';
+ try{await readPs5(target);await readPs5More(target);}catch(error){problem=error.message;}
+ return {problem,view:ps5View()};
 }
 function ps5App(id){const app=ps5List()?.find(item=>item.id===id);if(!app)throw Error('Actualizá la lista de la PS5.');return app;}
 async function readPs5(target){
@@ -505,13 +535,8 @@ const handlers={
  installPs5Offer:data=>withPs5(async target=>{
   const library=core,offer=ps5Offers?.library===library&&ps5Offers.host===target.host?ps5Offers.offers.find(item=>item.kind===data?.kind&&item.id===data?.id):null;
   if(!offer||offer.there)throw Error('Actualizá el catálogo.');
-  const report=ps5Progress('ps5-catalog'),token=ps5Download={cancelled:false,controller:new AbortController()};let last=0;
-  const step=phase=>(done,total)=>{if(done<total&&Date.now()-last<150)return;last=Date.now();report(done,total,{phase});};
-  try{
-   await Ps5Catalog.install(target,offer,path.join(library.stateDir,'ps5-descargas'),{progress:step('install'),
-    download:async(asset,file)=>{const {sha256:digest}=await Quiver.download(asset,file,step('download'),token);if(token.cancelled)throw Error('Descarga cancelada.');ps5Download=null;report(0,1,{phase:'install'});return digest;}});
-  }catch(error){throw token.cancelled?Error('Descarga cancelada.'):error;}
-  finally{ps5Download=null;}
+  const {step,run,download}=ps5Fetcher('ps5-catalog');
+  await run(()=>Ps5Catalog.install(target,offer,path.join(library.stateDir,'ps5-descargas'),{progress:step('install'),download}));
   library.audit('ps5','Instalado en la PS5: '+offer.name,{id:offer.id,version:offer.version});
   await readPs5(target);
   return ps5CatalogView(target);
@@ -540,13 +565,36 @@ const handlers={
    setSetting(core.db,'ps5',target);return ps5View();
   });
  },
- forgetPs5:()=>{if(ps5Work)throw Error('Esperá a que termine la tarea de la PS5.');setSetting(core.db,'ps5',null);setSetting(core.db,'ps5Updates',null);setSetting(core.db,'ps5Sites',null);ps5Apps=null;ps5SavesFound=null;return ps5View();},
+ forgetPs5:()=>{if(ps5Work)throw Error('Esperá a que termine la tarea de la PS5.');setSetting(core.db,'ps5',null);setSetting(core.db,'ps5Updates',null);setSetting(core.db,'ps5Sites',null);ps5Apps=null;ps5SavesFound=null;ps5More=null;return ps5View();},
  refreshPs5:()=>withPs5(async target=>{await readPs5(target);return ps5View();}),
- checkPs5Updates:()=>withPs5(async()=>{
+ checkPs5Updates:()=>withPs5(async target=>{
   const library=core,apps=ps5List();
   if(!apps)throw Error('Actualizá la lista de la PS5.');
-  const result=await Ps5.updates(apps,(url,options)=>Community.readRemote(url,options),getSetting(library.db,'ps5Updates',null));
-  setSetting(library.db,'ps5Updates',result);return ps5View();
+  const result=await Ps5Updates.published(apps,ps5Read,getSetting(library.db,'ps5Updates',null));
+  setSetting(library.db,'ps5Updates',result);await readPs5More(target);return ps5View();
+ }),
+ updatePs5:data=>withPs5(async target=>{
+  const library=core,{app,item}=ps5Item(data?.key),folder=path.join(library.stateDir,'ps5-descargas'),{step,run,download}=ps5Fetcher('ps5-update');
+  if(app){
+   const release=getSetting(library.db,'ps5Updates',null)?.items?.[app.id];
+   if(!release?.latest||!release.repo||Ps5Updates.stateOf(app,release)==='current')throw Error('Buscá actualizaciones otra vez.');
+   await run(async()=>{
+    if(app.saves)await Ps5.backup(target,saveStore(),app);
+    await Ps5Updates.updateApp(target,app,release,folder,{read:ps5Read,download,progress:step('install')});
+   });
+   library.audit('ps5','Homebrew actualizado: '+app.name,{id:app.id,version:release.latest});
+  }else{
+   await run(()=>Ps5Updates.updatePayload(target,item,folder,{download}));
+   library.audit('ps5','Archivo .elf actualizado: '+item.name,{id:item.key,version:item.latest});
+  }
+  return ps5Changed(target);
+ }),
+ goBackPs5:data=>withPs5(async target=>{
+  const library=core,found=ps5Item(data?.key),{app,item}=found;
+  if(app?.saves)await Ps5.backup(target,saveStore(),app);
+  await Ps5Updates.goBack(target,found);
+  library.audit('ps5','Versión anterior restaurada: '+(app||item).name,{id:app?app.id:item.key});
+  return ps5Changed(target);
  }),
  loadPs5Icons:()=>withPs5(async target=>{
   const missing=(ps5List()||[]).filter(app=>app.icon&&!fs.existsSync(ps5IconFile(ps5IconOf(app))));

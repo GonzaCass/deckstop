@@ -156,12 +156,26 @@ function compare(installed,latest,exact=true){
  }
  return 'current';
 }
+const ENTITIES={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' '};
+const decode=text=>text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi,(all,hex,number,name)=>{
+ const code=hex?parseInt(hex,16):number?Number(number):0;
+ return code?code<=0x10ffff?String.fromCodePoint(code):'':ENTITIES[name?.toLowerCase()]??all;
+});
+/** The notes of a version as plain text, from Markdown or HTML. */
+function notesText(body){
+ return decode(String(body||'').slice(0,60000).replace(/\r/g,'').replace(/<!--[\s\S]*?-->/g,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')
+  .replace(/^\s*#{1,6}\s*/gm,'').replace(/^\s*[-*]\s+/gm,'• ').replace(/\*\*|`/g,'').replace(/<li\b[^>]*>/gi,'\n• ').replace(/<\/?(?:br|p|div|summary|details|li|ul|ol|pre|tr|h[1-6])\b[^>]*>/gi,'\n').replace(/<\/?[a-z][^>]*>/gi,''))
+  .replace(/[\0-\x08\x0b-\x1f]/g,'').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,8000);
+}
 const RECENT=60*60*1000;
-/** Newest version in the public feed of a project. It has no hourly limit, but does not name the files. */
+/** Newest versions in the public feed of a project. It has no hourly limit, but does not name the files. */
 function fromFeed(feed,repo){
- const tag=/<entry>[\s\S]*?<link\b[^>]*href="https:\/\/github\.com\/[^"/]+\/[^"/]+\/releases\/tag\/([^"]+)"/.exec(feed)?.[1];
- if(!tag&&!/<feed\b/.test(feed))throw Error('Respuesta inválida de '+repo+'.');
- return tag?[{tag_name:decodeURIComponent(tag.replace(/&amp;/g,'&'))}]:[];
+ const found=feed.split('<entry>').flatMap(entry=>{
+  const tag=/<link\b[^>]*href="https:\/\/github\.com\/[^"/]+\/[^"/]+\/releases\/tag\/([^"]+)"/.exec(entry)?.[1];
+  return tag?[{tag_name:decodeURIComponent(tag.replace(/&amp;/g,'&')),body:decode(/<content\b[^>]*>([\s\S]*?)<\/content>/.exec(entry)?.[1]||'')}]:[];
+ });
+ if(!found.length&&!/<feed\b/.test(feed))throw Error('Respuesta inválida de '+repo+'.');
+ return found;
 }
 /** Ask each project for its latest release. GitHub allows 60 questions an hour: recent answers are reused, and past that the feed is read. */
 async function updates(apps,read,previous={},now=Date.now()){
@@ -179,11 +193,14 @@ async function updates(apps,read,previous={},now=Date.now()){
     if(!limited)try{releases=await read('https://api.github.com/repos/'+app.repo+'/releases?per_page=5');}
     catch(error){if(!/\b(?:403|429)\b/.test(error.message))throw error;limited=true;}
     releases??=fromFeed(await read(url+'.atom',{json:false}),app.repo);
-    const latest=Array.isArray(releases)?releases.find(release=>release&&!release.draft&&typeof release.tag_name==='string'):null;
-    items[app.id]={latest:latest?clean(latest.tag_name,60):'',url,checked:now,assets:(Array.isArray(latest?.assets)?latest.assets:[]).slice(0,30).map(asset=>({name:clean(asset?.name),size:Number(asset?.size)||0}))};
+    const valid=Array.isArray(releases)?releases.filter(release=>release&&!release.draft&&typeof release.tag_name==='string'):[];
+    // A nightly or a beta that cannot be compared with the installed version does not hide the stable ones.
+    const latest=valid.find(release=>compare(app.version,release.tag_name,app.exact)!=='unknown')||valid[0];
+    const notes=notesText(latest?.body);
+    items[app.id]={latest:latest?clean(latest.tag_name,60):'',...notes&&{notes},url,checked:now,assets:(Array.isArray(latest?.assets)?latest.assets:[]).slice(0,30).map(asset=>({name:clean(asset?.name),size:Number(asset?.size)||0}))};
    }catch{failed++;}
   }
  }));
  return {items,failed,checked:new Date(now).toISOString()};
 }
-module.exports={address,homebrew,icons,running,backup,backupState,saveFolders,saveFiles,signature,updates,compare,storeKey,parseJson,clean,HOMEBREW,TITLE,SAVE_FOLDER,SKIP,PRIVATE};
+module.exports={address,homebrew,icons,running,backup,backupState,saveFolders,saveFiles,signature,updates,compare,fromFeed,notesText,storeKey,parseJson,clean,HOMEBREW,TITLE,SAVE_FOLDER,SKIP,PRIVATE};

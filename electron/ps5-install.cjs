@@ -6,7 +6,7 @@ const {pipeline}=require('node:stream/promises'),{Transform}=require('node:strea
 const yauzl=require('yauzl');
 const {withFtp}=require('./ps5-ftp.cjs');
 const {HOMEBREW,TITLE,SAVE_FOLDER,SKIP,PRIVATE,clean,parseJson,running}=require('./ps5.cjs');
-const WORK='/data/deckstop',RECORD='deckstop-install.json';
+const WORK='/data/deckstop',RECORD='deckstop-install.json',CHANGES='deckstop-cambios.json';
 const MAX_FILES=50000,MAX_TOTAL=120*1024**3;
 const SETTINGS=/^(?:.*\.(?:ini|cfg|toml)|(?:config|settings)\.json)$/i,USER_FOLDER=/^user_?data$/i;
 
@@ -116,6 +116,50 @@ async function undo(ftp,base,old){
  await visit('');await removeTree(ftp,old);
 }
 
+/** Which of these names replace a file of `base`. */
+async function planOf(ftp,base,names){
+ const folders=new Map(),plan=[];
+ for(const name of names){
+  const where=parent(name);
+  if(!folders.has(where))folders.set(where,await listed(ftp,base+(where&&'/'+where)));
+  const current=folders.get(where)?.find(entry=>entry.name===name.slice(where?where.length+1:0));
+  if(current&&current.type!=='file')throw Error('La versión instalada tiene una estructura distinta: '+name);
+  plan.push({name,replaces:Boolean(current)});
+ }
+ return plan;
+}
+/** Move `plan` from `from` to `base`, and what it replaces, plus `outgoing`, to `old`. All or nothing. Returns the names that were not there. */
+async function swap(target,ftp,{base,from,old,plan,outgoing=[],before=async()=>{}}){
+ const make=folderMaker(ftp),added=[];
+ for(const {name,replaces} of [...plan,...outgoing.map(name=>({name,replaces:true}))]){await make(base,parent(name));if(replaces)await make(old,parent(name));}
+ await before();
+ try{
+  for(const name of outgoing)await ftp.rename(base+'/'+name,old+'/'+name);
+  for(const {name,replaces} of plan){
+   if(replaces)await ftp.rename(base+'/'+name,old+'/'+name);else added.push(name);
+   await ftp.rename(from+'/'+name,base+'/'+name);
+  }
+ }catch(error){
+  try{
+   await withFtp(target,async again=>{
+    for(const name of added)await again.remove(base+'/'+name).catch(problem=>{if(problem.code!==550)throw problem;});
+    await undo(again,base,old);
+   });
+  }catch{throw Error('El cambio se cortó a la mitad. Repetilo para repararlo. Tus partidas no se tocaron.');}
+  throw Error('No se pudo cambiar la versión y quedó la que estaba. '+error.message);
+ }
+ return added;
+}
+/** The change is done: keep the replaced files to go back, and do not report a failure if tidying up fails. */
+async function keep(ftp,old,previous,added){
+ try{
+  await removeTree(ftp,previous);
+  if(!await listed(ftp,old))return;
+  await ftp.write(old+'/'+CHANGES,socket=>pipeline([Buffer.from(JSON.stringify({added}))],socket));
+  await ftp.rename(old,previous);
+ }catch{}
+}
+
 async function install(target,pkg,{app=null,version='',repo='',progress=()=>{},home=HOMEBREW,work=WORK}={}){
  const folder=app?app.id:pkg.folder,base=home+'/'+folder,staged=work+'/nuevo/'+folder,old=work+'/cambio/'+folder,previous=work+'/anterior/'+folder;
  const stat=await fs.promises.stat(pkg.file).catch(()=>null);
@@ -155,34 +199,8 @@ async function install(target,pkg,{app=null,version='',repo='',progress=()=>{},h
    if(!app){await ftp.rename(staged,base);return {id:folder,updated:false,files:files.length,kept:0};}
 
    // Decide everything before moving the first file.
-   const folders=new Map(),plan=[];let kept=0;
-   for(const name of [...files.map(item=>item.path),RECORD]){
-    const where=parent(name);
-    if(!folders.has(where))folders.set(where,await listed(ftp,base+(where&&'/'+where)));
-    const current=folders.get(where)?.find(entry=>entry.name===name.slice(where?where.length+1:0));
-    if(current&&current.type!=='file')throw Error('La versión instalada tiene una estructura distinta: '+name);
-    if(current&&belongsToPerson(name)){kept++;continue;}
-    plan.push({name,replaces:Boolean(current)});
-   }
-   for(const {name,replaces} of plan){await make(base,parent(name));if(replaces)await make(old,parent(name));}
-   await closed(ftp);
-   const added=[];
-   try{
-    for(const {name,replaces} of plan){
-     if(replaces)await ftp.rename(base+'/'+name,old+'/'+name);else added.push(name);
-     await ftp.rename(staged+'/'+name,base+'/'+name);
-    }
-   }catch(error){
-    try{
-     await withFtp(target,async again=>{
-      for(const name of added)await again.remove(base+'/'+name).catch(problem=>{if(problem.code!==550)throw problem;});
-      await undo(again,base,old);
-     });
-    }catch{throw Error('La actualización se cortó a la mitad. Importá el mismo .zip otra vez para repararla. Tus partidas no se tocaron.');}
-    throw Error('No se pudo actualizar y quedó la versión anterior. '+error.message);
-   }
-   // The app is already updated: keep the replaced files, and do not report a failure if tidying up fails.
-   try{await removeTree(ftp,previous);if(await listed(ftp,old))await ftp.rename(old,previous);}catch{}
+   const all=await planOf(ftp,base,[...files.map(item=>item.path),RECORD]),plan=all.filter(({name,replaces})=>!(replaces&&belongsToPerson(name))),kept=all.length-plan.length;
+   await keep(ftp,old,previous,await swap(target,ftp,{base,from:staged,old,plan,before:()=>closed(ftp)}));
    return {id:folder,updated:true,files:plan.length-1,kept};
   });
  }finally{
@@ -190,4 +208,4 @@ async function install(target,pkg,{app=null,version='',repo='',progress=()=>{},h
   if(started)await withFtp(target,ftp=>removeTree(ftp,staged)).catch(()=>{});
  }
 }
-module.exports={openZip,inspect,install,matches,versionFrom,belongsToPerson,listed,removeTree,folderMaker,undo,parent};
+module.exports={RECORD,CHANGES,planOf,swap,keep,openZip,inspect,install,matches,versionFrom,belongsToPerson,listed,removeTree,folderMaker,undo,parent};

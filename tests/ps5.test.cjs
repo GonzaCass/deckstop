@@ -154,9 +154,12 @@ test('PS5 reutiliza consultas recientes y conserva lo que sabía si GitHub no re
  assert.equal(later.failed,2);assert.deepEqual(later.items,first.items);
  // Past the hourly limit the public feed answers.
  answer=url=>{if(url.startsWith('https://api.'))throw Error('La fuente respondió 403');
-  return url.includes('a/b')?'<feed><title>x</title><entry><link rel="alternate" href="https://github.com/a/b/releases/tag/v1.2%2Bps5"/></entry><entry><link href="https://github.com/a/b/releases/tag/v1.1"/></entry></feed>':'<feed></feed>';};
+  return url.includes('a/b')?'<feed><title>x</title><entry><link rel="alternate" href="https://github.com/a/b/releases/tag/v1.2%2Bps5"/></entry><entry><link href="https://github.com/a/b/releases/tag/v1.1"/><content type="html">&lt;h2&gt;Cambios&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Uno &amp;amp; dos&lt;/li&gt;&lt;/ul&gt;</content></entry></feed>'
+   :'<feed><entry><link href="https://github.com/c/d/releases/tag/nightly%2Bps5"/></entry></feed>';};
  const feed=await Ps5.updates(apps,read,first,start+2*3600000);
- assert.equal(feed.failed,0);assert.equal(feed.items.PPSA00001.latest,'v1.2+ps5');assert.equal(feed.items.PPSA00002.latest,'');
+ assert.equal(feed.failed,0);// One that can be compared goes before a test build.
+ assert.deepEqual([feed.items.PPSA00001.latest,feed.items.PPSA00001.notes,feed.items.PPSA00002.latest],['v1.1','Cambios\n\n• Uno & dos','nightly+ps5']);
+ assert.equal(Ps5.notesText('## Uno\n- **dos** [tres](https://x)\n<script>4 < 5</script>'),'Uno\n• dos tres\n4 < 5');
 });
 
 test('PS5 solo acepta direcciones de la red local y rutas válidas',async t=>{
@@ -225,7 +228,7 @@ test('PS5 vuelve a la versión anterior si el cambio falla, y repara un corte',a
  const root=temporary(t),original=installed();let block=true;
  const files=installed(),ps5=await fakeConsole(files,{refuse:line=>block&&line==='RNTO '+APP+'/nuevo/dato.bin'});t.after(ps5.close);
  const pkg=await Install.inspect(await makeZip(root,'juego.zip',release)),app=(await Ps5.homebrew(ps5.target))[0];
- await assert.rejects(Install.install(ps5.target,pkg,{app}),/quedó la versión anterior/);
+ await assert.rejects(Install.install(ps5.target,pkg,{app}),/quedó la que estaba/);
  assert.deepEqual(Object.fromEntries(Object.entries(files).map(([name,data])=>[name,data.toString()])),original);
  // The PC was turned off in the middle of a swap.
  block=false;files['/data/deckstop/cambio/PPSA55555/eboot.bin']=files[APP+'/eboot.bin'];files[APP+'/eboot.bin']='a medias';
@@ -592,4 +595,67 @@ test('PS5 no deja copias a medias si la partida cambia, se cancela o falta espac
  const controller=new AbortController();act=()=>controller.abort();await assert.rejects(Saves.backup(ps5.target,store,game,'Ana',{signal:controller.signal}),/cancelada/);clean();
  await assert.rejects(store.keep(Saves.storeKey(ANA,'PPSA00001'),[{path:'a',size:1,stamp:'',read:async()=>{}}],{},{reserve:2**60}),/espacio/);clean();
  assert.throws(()=>Saves.storeKey('../x','PPSA00001'),/no es válida/);
+});
+
+test('PS5 actualiza homebrews y .elf desde su proyecto o el catálogo, muestra los cambios y vuelve atrás',async t=>{
+ const Updates=require('../electron/ps5-updates.cjs'),Catalog=require('../electron/ps5-catalog.cjs'),{sha256}=require('../electron/save-store.cjs');
+ const root=temporary(t),MANAGER='/data/pldmgr/payloads/',LIST='https://lista.example/p.json',elf=Buffer.from('\x7fELF dos','latin1');
+ const files={...installed(),[MANAGER+'repo/ftp@1/ftp_v1.elf']:'\x7fELF uno',[MANAGER+'repo/ftp@1/meta.json']:JSON.stringify({kind:'repo',id:'ftp',name:'ftp',filename:'ftp_v1.elf',version:'v1.9',checksum:'x',source_url:LIST}),
+  [MANAGER+'local/kstuff/kstuff.elf']:'x',[MANAGER+'local/kstuff/meta.json']:'{"kind":"local","filename":"kstuff.elf"}'};
+ const ps5=await fakeConsole(files);t.after(ps5.close);
+ const zip=fs.readFileSync(await makeZip(root,'app.zip',release)),snapshot=()=>Object.fromEntries(Object.entries(files).filter(([name])=>!name.startsWith('/data/deckstop/')).map(([name,data])=>[name,data.toString('latin1')])),original=snapshot();
+ const entry={id:'PPSA55555',titleid:'PPSA55555',status:'available',format:'zip',name:'Juego de Prueba',tag:'v1.2.0',content_version:'01.002.000',release_notes:'- Arreglos',sha256:sha256(zip),source_repo:'https://github.com/alguien/juego',artifact_url:'https://github.com/alguien/juego/releases/download/v1.2.0/a.zip'};
+ let current=entry,digest=sha256(elf);
+ const feed=(tag,text)=>'<feed><entry><link href="https://github.com/x/y/releases/tag/'+tag+'"/><content type="html">&lt;p&gt;'+text+'&lt;/p&gt;</content></entry></feed>';
+ const read=async url=>{
+  if(url===Catalog.PAYLOADS)return {payloads:[]};if(url.endsWith('/icons.json'))return {};
+  if(url===LIST)return {payloads:[{id:'ftp',name:'ftp',filename:'ftp_v1.10.elf',version:'v1.10',url:'https://github.com/a/b/x.elf',source:'https://github.com/autor/ftp/releases',checksum:digest}]};
+  if(url.startsWith(Catalog.APPS)){if(!current)throw Error('sin catálogo');return url.endsWith('index.json')?{apps:[current]}:current;}
+  if(url.endsWith('autor/ftp/releases.atom'))return feed('v1.10','Más rápido');
+  if(url.includes('/releases/tags/'))return {assets:[{name:'juego-windows.zip'},{name:'juego.zip',digest:'sha256:'+sha256(zip)}]};
+  if(url.includes('api.github.com'))return [{tag_name:'v1.3.0',body:'Del proyecto'}];
+  throw Error('La fuente respondió 404: '+url);
+ };
+ const look=async()=>{const [app]=await Ps5.homebrew(ps5.target);return [app,(await Updates.published([app],read,null)).items[app.id]];};
+ // Another program with the same identifier, and entries that cannot be verified, are not used.
+ for(const change of [{name:'Otra cosa'},{sha256:null},{artifact_url:'https://github.com/otro/juego/releases/download/v1.2.0/a.zip'}]){current={...entry,...change};assert.equal((await look())[1],undefined);}
+ current=entry;let [app,item]=await look();
+ assert.deepEqual([app.repo,item.repo,item.latest,item.notes,Updates.stateOf(app,item)],['','alguien/juego','v1.2.0','• Arreglos','update']);
+ const folder=path.join(root,'bajadas'),download=async(asset,file)=>{const data=/\.elf$/.test(asset.url)?elf:zip;fs.writeFileSync(file,data);return sha256(data);};
+ await assert.rejects(Updates.updateApp(ps5.target,app,{...item,package:{...item.package,digest:'0'.repeat(64)}},folder,{read,download}),/no es el publicado/);
+ assert.deepEqual(snapshot(),original);
+ const result=await Updates.updateApp(ps5.target,app,item,folder,{read,download});
+ assert.deepEqual([result.updated,result.kept,text(files,APP+'/eboot.bin'),text(files,APP+'/userdata/save/slot1.sav')],[true,2,'programa 2','mi partida']);
+ [app,item]=await look();assert.deepEqual([app.version,app.repo,Updates.stateOf(app,item)],['v1.2.0','alguien/juego','current']);
+ // The project answers when the app is not in the catalogue, or is there from another project.
+ for(const other of [null,{...entry,source_repo:'https://github.com/espejo/juego',artifact_url:'https://github.com/espejo/juego/releases/download/v9/a.zip',tag:'v9'}]){current=other;[app,item]=await look();assert.deepEqual([item.latest,item.notes,item.repo,item.package],['v1.3.0','Del proyecto','alguien/juego',undefined]);}
+ let more=await Updates.inspect(ps5.target,[app],read);
+ const find=key=>more.elves.find(item=>item.key===key);
+ assert.deepEqual([more.previous,find('repo-ftp@1').state,find('repo-ftp@1').notes,find('local-kstuff').origin],[['app/PPSA55555'],'update','Más rápido','manual']);
+ await assert.rejects(Updates.updatePayload(ps5.target,find('local-kstuff'),folder,{download}),/no se puede actualizar/);
+ digest='0'.repeat(64);more=await Updates.inspect(ps5.target,[app],read);await assert.rejects(Updates.updatePayload(ps5.target,find('repo-ftp@1'),folder,{download}),/no es el publicado/);
+ digest=sha256(elf);more=await Updates.inspect(ps5.target,[app],read);await Updates.updatePayload(ps5.target,find('repo-ftp@1'),folder,{download});
+ assert.deepEqual(Object.keys(files).filter(name=>name.startsWith(MANAGER+'repo/')).sort(),[MANAGER+'repo/ftp@1/ftp_v1.10.elf',MANAGER+'repo/ftp@1/meta.json']);
+ more=await Updates.inspect(ps5.target,[app],read);assert.deepEqual([find('repo-ftp@1').state,more.previous],['current',['app/PPSA55555','elf/repo-ftp@1']]);
+ // From the project itself, choosing the package of the console.
+ current=null;[app,item]=await look();await Updates.updateApp(ps5.target,app,item,folder,{read,download});
+ assert.equal((await Ps5.homebrew(ps5.target))[0].version,'v1.3.0');
+ await Updates.goBack(ps5.target,{app});assert.equal((await Ps5.homebrew(ps5.target))[0].version,'v1.2.0');
+ await assert.rejects(Updates.goBack(ps5.target,{app}),/Ya no está/);
+ await Updates.goBack(ps5.target,{item:find('repo-ftp@1')});
+ const managed=all=>Object.fromEntries(Object.entries(all).filter(([name])=>name.startsWith(MANAGER)));assert.deepEqual(managed(snapshot()),managed(original));
+ assert.deepEqual(apart(files),[]);assert.deepEqual(fs.readdirSync(folder),[]);
+});
+
+test('PS5 deja la versión que estaba si volver atrás falla o el juego está abierto',async t=>{
+ const Updates=require('../electron/ps5-updates.cjs');
+ const root=temporary(t),files=installed();let block=false;
+ const ps5=await fakeConsole(files,{refuse:line=>block&&line==='RNTO '+APP+'/eboot.bin'&&(block=false,true)});t.after(ps5.close);
+ const original=Object.fromEntries(Object.entries(files).map(([name,data])=>[name,data.toString()]));
+ await Install.install(ps5.target,await Install.inspect(await makeZip(root,'juego.zip',release)),{app:(await Ps5.homebrew(ps5.target))[0],version:'v1.2.0'});
+ const [app]=await Ps5.homebrew(ps5.target),all=()=>Object.fromEntries(Object.entries(files).map(([name,data])=>[name,data.toString()])),updated=all();
+ files[LOG]='[GAME] started: PPSA55555\n';await assert.rejects(Updates.goBack(ps5.target,{app}),/Cerrá/);delete files[LOG];
+ block=true;await assert.rejects(Updates.goBack(ps5.target,{app}),/quedó la que estaba/);
+ assert.deepEqual(all(),updated);
+ await Updates.goBack(ps5.target,{app});assert.deepEqual(all(),original);
 });
