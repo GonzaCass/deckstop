@@ -1,4 +1,5 @@
 import {DeckLinkPanel,GameSyncChoice} from './DeckLink';
+import {Ps5Panel} from './Ps5Panel';
 import {SendGameDialog,type GameToDeck} from './SendGameDialog';
 import {PlatformIcon} from './PlatformIcon';
 import {PortShelf} from './PortShelf';
@@ -13,7 +14,7 @@ import {FocusDialog,type FocusTarget} from './FocusDialog';
 import React,{useState,useEffect,useRef,useId,useCallback,createContext,useContext} from 'react';
 import{CommunityCatalog,UtilitiesPage}from'./CommunityCatalog';
 import{createRoot}from'react-dom/client';
-import{Code2,Wrench,Image as ImageIcon,ImagePlus,Terminal,Gamepad2,LayoutDashboard,LibraryBig,Layers3,Monitor,ShieldCheck,Copy,HardDrive,Activity,Settings2,Search,ArrowUpRight,ArrowRight,FolderOpen,Play,Download,ExternalLink,ChevronRight,X,Minus,Square,Plus,RefreshCw,Check,TriangleAlert,Heart,List,Grid2X2,FileText,Pause,RotateCcw,LoaderCircle,Save,Database,Archive,Trash2,Undo2,Filter,FolderInput,CheckCheck,Disc3,Globe,Info,MoveRight,Sun,Moon,Keyboard,ChevronLeft,SlidersHorizontal,FileCog,Shield,Clock,Send}from'lucide-react';
+import{Tv,Code2,Wrench,Image as ImageIcon,ImagePlus,Terminal,Gamepad2,LayoutDashboard,LibraryBig,Layers3,Monitor,ShieldCheck,Copy,HardDrive,Activity,Settings2,Search,ArrowUpRight,ArrowRight,FolderOpen,Play,Download,ExternalLink,ChevronRight,X,Minus,Square,Plus,RefreshCw,Check,TriangleAlert,Heart,List,Grid2X2,FileText,Pause,RotateCcw,LoaderCircle,Save,Database,Archive,Trash2,Undo2,Filter,FolderInput,CheckCheck,Disc3,Globe,Info,MoveRight,Sun,Moon,Keyboard,ChevronLeft,SlidersHorizontal,FileCog,Shield,Clock,Send}from'lucide-react';
 import '@fontsource-variable/manrope';import '@fontsource-variable/space-grotesk';
 import{api,bytes,number,platformNames}from'./api';import'./style.css';
 type A=any;const Ctx=createContext<A>(null);const useApp=()=>useContext(Ctx);
@@ -80,6 +81,7 @@ const NAV=[
   ['library','Mis juegos',LibraryBig],
   ['ports','Conseguir ports',Download],
   ['deck','Steam Deck',Gamepad2],
+  ['ps5','PS5',Tv],
   ['settings','Ajustes',Settings2],
 ] as const;
 const TOOLS=[
@@ -191,6 +193,7 @@ function App(){
   const views:Record<string,React.ReactNode>={
     home:<Home/>,library:<LibraryPage/>,ports:<PortsPage/>,
     deck:<DeckLinkPanel Modal={Modal} onOptions={setDeckSend} onAddFolder={()=>void addFolder()}/>,
+    ps5:<Ps5Panel Modal={Modal}/>,
     files:<FilesPage initialCategory="dlc" resources/>,covers:<CoversPage/>,
     emulators:<EmulatorsPage/>,bios:<BiosPage/>,
     'bios-export':<BiosExportPage/>,duplicates:<DuplicatesPage/>,

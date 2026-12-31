@@ -4,7 +4,7 @@
 
 Deckstop brings your console games and PC ports together on Windows. It finds the ones you already have, opens them with their emulator, and helps with BIOS files and cover art.
 
-**You do not need a Steam Deck.** If you have one, you can add it with [Deck Library](https://github.com/GonzaCass/deck-library) to send it games and saves over your home network.
+**You do not need a Steam Deck.** If you have one, you can add it with [Deck Library](https://github.com/GonzaCass/deck-library) to send it games and saves over your home network. You can also add a [PS5 that runs homebrew](#ps5-optional).
 
 The interface is in Spanish. This guide gives each name with its translation.
 
@@ -30,7 +30,7 @@ The download includes no games, BIOS files or emulators. Use your own copies.
 
 ## Steam Deck (optional)
 
-1. On the Steam Deck, open [Deck Library](https://github.com/GonzaCass/deck-library/releases/latest) 2.0 or later, go to **Send from PC** and choose **Generate code**.
+1. On the Steam Deck, open [Deck Library](https://github.com/GonzaCass/deck-library/releases/latest) 2.0 or later, go to **PC** (**Send from PC** before 2.6) and choose **Generate code**.
 2. In Deckstop, open **Steam Deck**, press **Buscar** (Find) and enter the code.
 3. Choose the games and send them.
 
@@ -38,7 +38,24 @@ Both devices must be on the same network with both apps open. **Más opciones** 
 
 ![Optional connection to a Steam Deck](docs/screenshots/devices.png)
 
-The screenshots show a demo library.
+## PS5 (optional)
+
+For a PS5 that already runs homebrew and has an FTP server on port 2121. Open **PS5**, press **Buscar** (Find) and connect it.
+
+- **Juegos** (Games): send your games, BIOS files, Switch keys and firmware from this PC or the Steam Deck to the emulator or port that uses them. Reading the ones on the Deck needs Deck Library 2.6 or later.
+- **Catálogo** (Catalogue): install homebrew from [ProsperoStore](https://prosperostore.net) and `.elf` files from the list of Payload Manager. Every download is checked and nothing is replaced.
+- **Homebrews y partidas** (Homebrew and saves): see the versions, update with a `.zip` and keep copies of the saves on this PC. **Ver copias** (See copies) can go back to one; the save on the PS5 is kept first.
+- **Sitios de la PS5** (Pages of the PS5): open the pages that `.elf` files serve, such as the one of Payload Manager. They are remembered for the next time.
+
+![PS5 section with its pages and emulators](docs/screenshots/ps5.png)
+
+![Homebrew with its version and saves](docs/screenshots/ps5-homebrew.png)
+
+![Homebrew catalogue for the PS5](docs/screenshots/ps5-catalog.png)
+
+Deckstop does not unlock consoles. Files that depend on the firmware, such as kstuff or etaHEN, are not installed or updated from here.
+
+The screenshots show a demo library and a demo PS5.
 
 ## Build from source
 

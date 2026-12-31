@@ -4,7 +4,7 @@
 
 Deckstop reúne tus juegos de consola y ports en Windows. Encuentra los que ya tenés, los abre con su emulador y te ayuda con las BIOS y las portadas.
 
-**No hace falta una Steam Deck.** Si tenés una, podés sumarla con [Deck Library](https://github.com/GonzaCass/deck-library) para pasarle juegos y partidas por la red de tu casa.
+**No hace falta una Steam Deck.** Si tenés una, podés sumarla con [Deck Library](https://github.com/GonzaCass/deck-library) para pasarle juegos y partidas por la red de tu casa. También podés sumar una [PS5 que abra homebrews](#ps5-opcional).
 
 ![Inicio de Deckstop con los juegos encontrados](docs/screenshots/home.png)
 
@@ -28,7 +28,7 @@ La descarga no incluye juegos, BIOS ni emuladores. Usá tus propias copias.
 
 ## Steam Deck (opcional)
 
-1. En la Steam Deck, abrí [Deck Library](https://github.com/GonzaCass/deck-library/releases/latest) 2.0 o posterior, entrá en **Pasar desde la PC** y tocá **Generar código**.
+1. En la Steam Deck, abrí [Deck Library](https://github.com/GonzaCass/deck-library/releases/latest) 2.0 o posterior, entrá en **PC** (**Pasar desde la PC** en las versiones anteriores a la 2.6) y tocá **Generar código**.
 2. En Deckstop, abrí **Steam Deck**, tocá **Buscar** y escribí el código.
 3. Elegí los juegos y envialos.
 
@@ -36,7 +36,24 @@ Los dos equipos tienen que estar en la misma red, con las dos aplicaciones abier
 
 ![Conexión opcional con una Steam Deck](docs/screenshots/devices.png)
 
-Las capturas usan una biblioteca de demostración.
+## PS5 (opcional)
+
+Para una PS5 que ya abre homebrews y tiene un servidor FTP en el puerto 2121. Abrí **PS5**, tocá **Buscar** y conectala.
+
+- **Juegos:** pasá tus juegos, BIOS, claves y firmware de Switch desde esta PC o desde la Steam Deck al emulador o port que los usa. Para leer los de la Deck hace falta Deck Library 2.6 o posterior.
+- **Catálogo:** instalá homebrews de [ProsperoStore](https://prosperostore.net) y archivos `.elf` de la lista de Payload Manager. Cada descarga se comprueba y no se reemplaza nada.
+- **Homebrews y partidas:** mirá las versiones, actualizá con un `.zip` y guardá copias de las partidas en esta PC. Desde **Ver copias** podés volver a una; antes se guarda la que tiene la PS5.
+- **Sitios de la PS5:** abrí las páginas que levantan los `.elf`, como la de Payload Manager. Quedan guardadas para la próxima vez.
+
+![Sección PS5 con sus sitios y emuladores](docs/screenshots/ps5.png)
+
+![Homebrews con su versión y sus partidas](docs/screenshots/ps5-homebrew.png)
+
+![Catálogo de homebrews para la PS5](docs/screenshots/ps5-catalog.png)
+
+Deckstop no desbloquea consolas. Los archivos que dependen del firmware, como kstuff o etaHEN, no se instalan ni se actualizan desde acá.
+
+Las capturas usan una biblioteca y una PS5 de demostración.
 
 ## Compilar desde el código fuente
 

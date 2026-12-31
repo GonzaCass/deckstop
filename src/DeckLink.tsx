@@ -101,7 +101,7 @@ function PairDeck({onPaired}:{onPaired:(device:DeckDevice)=>void}){
       <p>Se hace una sola vez. Los dos equipos tienen que estar en la misma red Wi‑Fi o por cable.</p>
       <ol className="deck-steps">
         <li>En la Steam Deck, abrí <strong>Deck Library</strong>. <button type="button" className="link-button" onClick={()=>void api('external',{url:'https://github.com/GonzaCass/deck-library/releases/latest'})}>¿No la tenés? Descargala</button></li>
-        <li>Entrá en <strong>Pasar desde la PC</strong> y tocá <strong>Generar código</strong>.</li>
+        <li>Entrá en <strong>PC</strong> y tocá <strong>Generar código</strong>.</li>
         <li>Copiá acá la dirección y el código que aparecen en su pantalla.</li>
       </ol>
     </div>

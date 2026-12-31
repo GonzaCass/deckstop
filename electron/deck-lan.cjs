@@ -55,7 +55,7 @@ async function request(target, agent, command, {signal, json, file, offset, size
         let text='';
         for await(const chunk of res){
           text+=chunk;
-          if(text.length>(command==='state'?48:8)*1024**2)throw Error('Respuesta de Deck Library no válida.');
+          if(text.length>(command==='state'||command==='game-files'?48:8)*1024**2)throw Error('Respuesta de Deck Library no válida.');
         }
         const result=JSON.parse(text);
         if(res.statusCode!==200)throw Error(result.error||'Deck Library rechazó el envío.');
@@ -138,4 +138,45 @@ async function uploadSyncBundle(target,syncMeta,file,size,signal,onBytes){
   try{return await request(target,agent,'sync-bundle',{file,offset:0,size,signal,syncMeta,onBytes});}
   finally{agent.destroy();}
 }
-module.exports={send,sendTo,exchange,pair,pairing,uploadFolder,uploadGame,uploadSyncBundle};
+/** Part of a game of the Deck, as a stream. */
+async function gamePart(target,agent,{id,offset,length},signal){
+  const payload=Buffer.from(JSON.stringify({id,offset,length}));
+  const res=await new Promise((resolve,reject)=>{
+    const req=https.request({hostname:target.host,port:target.port,agent,path:'/v1/game-file',method:'POST',signal,timeout:60000,
+      headers:{Authorization:'Bearer '+target.token,'Content-Type':'application/json','Content-Length':payload.length}},resolve);
+    req.once('error',reject);
+    req.once('timeout',()=>req.destroy(Error('La Steam Deck dejó de responder.')));
+    req.end(payload);
+  });
+  if(res.statusCode===200)return res;
+  let text='';
+  for await(const chunk of res){text+=chunk;if(text.length>65536)break;}
+  let message='';try{message=JSON.parse(text).error;}catch{}
+  throw Object.assign(Error(typeof message==='string'&&message||'Deck Library rechazó la lectura.'),{refused:res.statusCode!==409});
+}
+async function readGame(target,id,offset,length,signal){
+  const agent=session(target);
+  try{
+    const chunks=[];let size=0;
+    for await(const chunk of await gamePart(target,agent,{id,offset,length},signal)){chunks.push(chunk);size+=chunk.length;}
+    if(size!==length)throw Error('La Steam Deck cortó la lectura.');
+    return Buffer.concat(chunks);
+  }finally{agent.destroy();}
+}
+/** A whole game, piece by piece. A cut continues from the last byte received. */
+async function* streamGame(target,id,size,signal,piece=256*1024**2){
+  let offset=0,failures=0;
+  while(offset<size){
+    const agent=session(target),start=offset;
+    try{
+      for await(const chunk of await gamePart(target,agent,{id,offset,length:Math.min(piece,size-offset)},signal)){offset+=chunk.length;yield chunk;}
+    }catch(error){
+      if(signal?.aborted||error.refused)throw error;
+      if(offset===start&&++failures>4)throw Error('Se cortó la conexión con la Steam Deck.');
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }finally{agent.destroy();}
+    if(offset>start)failures=0;
+    else if(++failures>8)throw Error('Se cortó la conexión con la Steam Deck.');
+  }
+}
+module.exports={readGame,streamGame,send,sendTo,exchange,pair,pairing,uploadFolder,uploadGame,uploadSyncBundle};
