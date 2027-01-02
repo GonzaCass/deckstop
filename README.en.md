@@ -54,6 +54,8 @@ For a PS5 that already runs homebrew and has an FTP server on port 2121. Open **
 
 ![Homebrew with its version and saves](docs/screenshots/ps5-homebrew.png)
 
+![PS5 tasks in the background](docs/screenshots/ps5-background.png)
+
 ![What changed in a version, before updating](docs/screenshots/ps5-changes.png)
 
 ![Saves of each user of the PS5](docs/screenshots/ps5-saves.png)
