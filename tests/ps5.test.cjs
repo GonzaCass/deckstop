@@ -12,7 +12,7 @@ async function fakeConsole(files,{onRead=()=>{},refuse=()=>false,free=null,decry
  const server=net.createServer(control=>{
   sockets.add(control);control.on('error',()=>{});control.on('close',()=>sockets.delete(control));
   control.write('220 listo\r\n');
-  let passive,ready,from,buffer='',decrypting=decrypts;
+  let passive,ready,from,buffer='',decrypting=decrypts;control.on('close',()=>passive?.close());
   async function answer(line){
    commands.push(line);
    const [verb]=line.split(' ',1),target=line.slice(verb.length+1);
@@ -40,7 +40,7 @@ async function fakeConsole(files,{onRead=()=>{},refuse=()=>false,free=null,decry
    }
    if(verb==='PASV'){
     passive=net.createServer();ready=new Promise(resolve=>passive.once('connection',socket=>{socket.on('error',()=>{});resolve(socket);}));
-    await new Promise(resolve=>passive.listen(0,'127.0.0.1',resolve));
+    await new Promise(resolve=>passive.listen(0,'127.0.0.1',resolve));if(control.destroyed)passive.close();
     const {port}=passive.address();
     return control.write(`227 Entering Passive Mode (10,0,0,1,${port>>8},${port&255}).\r\n`);
    }
@@ -222,6 +222,25 @@ test('PS5 actualiza sin tocar partidas, configuración ni archivos agregados',as
  // A later update made by another program is the one that counts.
  files['/data/recompstore/installed/PPSA55555.txt']='v1.3.0';
  assert.equal((await Ps5.homebrew(ps5.target))[0].version,'v1.3.0');
+});
+
+test('PS5 no vuelve a enviar lo que ya tiene, y se puede cancelar antes del cambio',async t=>{
+ const root=temporary(t),files=installed();files[APP+'/game/content/save/no.sav']='recurso 2';files[APP+'/sce_sys/icon0.png']='ICONO';
+ const ps5=await fakeConsole(files);t.after(ps5.close);
+ const original=Object.fromEntries(Object.entries(files).map(([name,data])=>[name,data.toString()]));
+ const pkg=await Install.inspect(await makeZip(root,'juego.zip',release)),[app]=await Ps5.homebrew(ps5.target);
+ const stop=new AbortController();
+ await assert.rejects(Install.install(ps5.target,pkg,{app,signal:stop.signal,progress:(_done,_total,step)=>{if(step.phase==='install')stop.abort();},commit:()=>assert.fail('ya no se podía cancelar')}));
+ assert.deepEqual(Object.fromEntries(Object.entries(files).map(([name,data])=>[name,data.toString()])),original);
+ ps5.commands.length=0;const phases=new Set();
+ const result=await Install.install(ps5.target,pkg,{app,version:'v1.2.0',progress:(done,total,step)=>{assert.ok(done<=total);phases.add(step.phase);}});
+ const sent=ps5.commands.filter(line=>line.startsWith('STOR /data/deckstop/nuevo/')).map(line=>line.slice('STOR /data/deckstop/nuevo/PPSA55555/'.length)).sort();
+ assert.deepEqual(sent,['deckstop-install.json','eboot.bin','nuevo/dato.bin','sce_sys/icon0.png','sce_sys/param.json']);
+ assert.deepEqual([result.files,result.kept,[...phases]],[4,2,['compare','install']]);
+ assert.equal(text(files,APP+'/game/content/save/no.sav'),'recurso 2');assert.equal(text(files,APP+'/sce_sys/icon0.png'),'icono');assert.deepEqual(apart(files),[]);
+ // Going back leaves every file as it was, also the ones that were not sent.
+ await require('../electron/ps5-updates.cjs').goBack(ps5.target,{app});
+ assert.deepEqual(Object.fromEntries(Object.entries(files).map(([name,data])=>[name,data.toString()])),original);
 });
 
 test('PS5 vuelve a la versión anterior si el cambio falla, y repara un corte',async t=>{

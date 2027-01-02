@@ -106,13 +106,17 @@ class Ftp{
  async write(file,send){
   checkPath(file);
   const socket=await this.channel(),problem=new Promise((_resolve,reject)=>socket.on('error',reject));
-  problem.catch(()=>{});
+  problem.catch(()=>{});let sending=null;
   try{
    await this.command('STOR '+file,125,150);
-   await Promise.race([send(socket),problem]);
+   sending=send(socket);
+   await Promise.race([sending,problem]);
    this.socket.setTimeout(this.timeout);
    await this.expect(226,250);
-  }finally{socket.destroy();this.data=null;this.socket.setTimeout(this.timeout);}
+  }finally{
+   socket.destroy();this.data=null;this.socket.setTimeout(this.timeout);
+   await sending?.catch(()=>{}); // whoever was sending may still be reading its file
+  }
  }
  async makeFolder(folder){
   try{await this.command('MKD '+checkPath(folder),226,250,257);}
@@ -127,4 +131,27 @@ async function withFtp(target,work){
  const client=new Ftp(target);
  try{await client.connect();return await work(client);}finally{client.close();}
 }
-module.exports={Ftp,withFtp,parseLine};
+/** The same connection and a few more beside it. All are open before the first file moves: some servers share the SELF switch. */
+async function withCrew(target,ftp,count,work){
+ const crew=[ftp];
+ try{
+  while(crew.length<count){
+   const client=new Ftp(target);
+   try{await client.connect();crew.push(client);}catch{client.close();break;} // the console takes no more: go on with these
+  }
+  return await work(crew);
+ }finally{for(const client of crew.slice(1))client.close();}
+}
+/** Hand out `items` among the connections. The first failure stops them all. */
+async function share(crew,items,work){
+ const queue=[...items].values();let problem=null;
+ await Promise.all(crew.map(async client=>{
+  for(const item of queue){
+   if(problem)return;
+   try{await work(client,item);}
+   catch(error){if(!problem){problem=error;for(const other of crew)if(other!==client)other.fail(error);}return;}
+  }
+ }));
+ if(problem)throw problem;
+}
+module.exports={Ftp,withFtp,withCrew,share,parseLine};

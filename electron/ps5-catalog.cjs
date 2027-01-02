@@ -76,7 +76,7 @@ async function load(target,apps,{fetchJson=read}={}){
 }
 
 /** Download, check and install one offer. `download(asset,file)` returns the SHA-256 of what it saved. */
-async function install(target,offer,folder,{download,fetchJson=read,progress=()=>{},home,work=WORK,manager=MANAGER}={}){
+async function install(target,offer,folder,{download,fetchJson=read,progress=()=>{},signal,commit,home,work=WORK,manager=MANAGER}={}){
  await fs.promises.mkdir(folder,{recursive:true});
  const temporary=await fs.promises.mkdtemp(path.join(folder,'ps5-'));
  const get=async(url,digest,name)=>{
@@ -89,7 +89,7 @@ async function install(target,offer,folder,{download,fetchJson=read,progress=()=
   const found=reviewed(await fetchJson(APPS+'apps/'+offer.id+'.json'),offer.title);
   const pkg=await Install.inspect(await get(found.package.url,found.package.digest,'paquete.zip'));
   if(pkg.titleId!==offer.title)throw Error('El paquete es de otra aplicación.');
-  return await Install.install(target,{...pkg,folder:offer.title},{version:found.version||offer.version,repo:found.repo,progress,...home&&{home},work});
+  return await Install.install(target,{...pkg,folder:offer.title},{version:found.version||offer.version,repo:found.repo,progress,signal,commit,...home&&{home},work});
  }finally{await fs.promises.rm(temporary,{recursive:true,force:true}).catch(()=>{});}
 }
 async function payload(target,offer,file,{work,manager}){

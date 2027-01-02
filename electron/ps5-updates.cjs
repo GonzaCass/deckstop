@@ -90,7 +90,7 @@ async function temporary(folder,work){
  try{return await work(place);}finally{await fs.promises.rm(place,{recursive:true,force:true}).catch(()=>{});}
 }
 /** Download the version found for an app and put it on the console. `download(asset,file)` returns the SHA-256 of what it saved. */
-async function updateApp(target,app,item,folder,{read,download,progress=()=>{},home=HOMEBREW,work=WORK}){
+async function updateApp(target,app,item,folder,{read,download,progress=()=>{},signal,commit,home=HOMEBREW,work=WORK}){
  const candidates=item.package?[item.package]:packages(app,await assets(item.repo,item.latest,read));
  if(!candidates.length)throw Error('Esa versión no publica un .zip para PS5.');
  let problem=null;
@@ -101,7 +101,7 @@ async function updateApp(target,app,item,folder,{read,download,progress=()=>{},h
    let pkg;
    try{pkg=await Install.inspect(file);if(!Install.matches(pkg,[app]).length)throw Error('El paquete es de otra aplicación.');}
    catch(error){problem??=error;return null;}
-   return Install.install(target,pkg,{app,version:item.latest,repo:item.repo,progress,home,work});
+   return Install.install(target,pkg,{app,version:item.latest,repo:item.repo,progress,signal,commit,home,work});
   });
   if(result)return result;
  }

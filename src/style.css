@@ -1954,3 +1954,24 @@
 .ps5-sending > div {min-inline-size:0;overflow-wrap:anywhere}
 .ps5-sending small,.ps5-games .deck-send-bar small {display:block;color:var(--muted)}
 .ps5-sending progress {grid-column:1/-1;inline-size:100%;accent-color:var(--accent-fill)}
+.ps5-task-state {display:inline-flex;align-items:center;gap:.45rem;padding:.55rem .8rem;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ps5-tray {position:fixed;z-index:19;inset-inline-end:20px;inset-block-end:20px;inline-size:min(27rem,calc(100vw - 40px));background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--elev-floating);overflow:hidden}
+.ps5-tray[data-failed=true] {border-color:var(--danger)}
+.ps5-tray-bar {display:flex}
+.ps5-tray-bar button {display:flex;align-items:center;gap:.6rem;min-block-size:3rem;padding:.6rem .9rem;border:0;background:transparent;color:inherit;font:inherit;font-size:.9rem;cursor:pointer}
+.ps5-tray-bar button:hover {background:color-mix(in srgb,currentColor 7%,transparent)}
+.ps5-tray-bar button:first-child {flex:1;min-inline-size:0;text-align:start}
+.ps5-tray-bar span {flex:1;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ps5-tray-bar small {color:var(--muted);white-space:nowrap}
+.ps5-tray svg {flex:none}
+.ps5-tray-list {max-block-size:min(24rem,55vh);overflow-y:auto;padding:.9rem;border-block-end:1px solid var(--line)}
+.ps5-tray-list .helper {margin:0 0 .6rem}
+.ps5-tray-list ul {list-style:none;margin:0;padding:0;display:grid;gap:.9rem}
+.ps5-tray-list li {display:flex;align-items:center;gap:.75rem;font-size:.9rem}
+.ps5-tray-list li > span:not(.ps5-icon) {flex:1;min-inline-size:0;overflow-wrap:anywhere}
+.ps5-tray-list small {display:block;color:var(--muted)}
+.ps5-tray-list li[data-status=failed] small {color:var(--danger)}
+.ps5-tray-list .ps5-icon {inline-size:2.5rem;block-size:2.5rem;flex:none}
+.ps5-tray-list progress {inline-size:100%;accent-color:var(--accent-fill)}
+.ps5-tray-list .icon-btn {flex:none}
+body:has(.ps5-tray) .job-pill,body:has(.ps5-tray) .toast {inset-block-end:84px}

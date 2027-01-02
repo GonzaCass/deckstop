@@ -1,8 +1,10 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Check,ExternalLink,LoaderCircle,Search,Send,X} from 'lucide-react';
+import {Check,ExternalLink,LoaderCircle,Search,Send} from 'lucide-react';
 import {api,bytes,number} from './api';
 import type {DeckModal} from './DeckLink';
 import {Icon} from './Ps5Panel';
+import {TaskState} from './Ps5Tray';
+import {addPs5Tasks,taskOf,usePs5Tasks} from './ps5Tasks';
 
 type Source='pc'|'deck';
 type Option={key:string;name:string;source:Source;size:number;state:'yes'|'maybe';reason:string};
@@ -26,7 +28,7 @@ const plain=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').
 const PAGE=100;
 
 /** Every game an emulator can take. The choice covers all its consoles and is sent together. */
-function GamePicker({emulators,free,sending,disabled,onSend}:{emulators:Emulator[];free:number|null;sending:boolean;disabled:boolean;onSend:(items:Item[])=>void}){
+function GamePicker({emulators,free,disabled,onSend}:{emulators:Emulator[];free:number|null;disabled:boolean;onSend:(items:Item[])=>void}){
   const [system,setSystem]=useState(emulators[0].system);
   const [search,setSearch]=useState('');
   const [limit,setLimit]=useState(PAGE);
@@ -36,7 +38,7 @@ function GamePicker({emulators,free,sending,disabled,onSend}:{emulators:Emulator
   useEffect(()=>setChosen(new Map()),[emulators]);
   const wanted=plain(search.trim()),games=useMemo(()=>emulator.games.filter(game=>plain(game.name).includes(wanted)),[emulator,wanted]);
   const pending=games.filter(game=>!game.there),all=pending.length>0&&pending.every(game=>chosen.has(game.key));
-  const size=[...chosen.values()].reduce((sum,game)=>sum+game.size,0),full=free!==null&&size>free,locked=disabled||sending;
+  const size=[...chosen.values()].reduce((sum,game)=>sum+game.size,0),full=free!==null&&size>free,locked=disabled;
   const change=(items:Game[],add:boolean)=>setChosen(old=>{const next=new Map(old);for(const game of items){if(add)next.set(game.key,game);else next.delete(game.key);}return next;});
   return <>
     <div className="deck-games-tools">
@@ -64,11 +66,8 @@ function GamePicker({emulators,free,sending,disabled,onSend}:{emulators:Emulator
 export function Ps5Games({apps,Modal,disabled,onBusy}:{apps:App[];Modal:DeckModal;disabled:boolean;onBusy:(value:boolean)=>void}){
   const [found,setFound]=useState<Found|null>(null);
   const [searching,setSearching]=useState(false);
-  const [sending,setSending]=useState<Item[]|null>(null);
-  const [progress,setProgress]=useState({done:0,total:0,index:0});
-  const [failed,setFailed]=useState<Result['failed']>([]);
+  const tasks=usePs5Tasks(),sent=tasks.filter(task=>task.key.startsWith('batch/games/')&&(task.status==='done'||task.status==='failed')).map(task=>task.id).join(),seen=useRef(sent);
   const [error,setError]=useState('');
-  const [notice,setNotice]=useState('');
   const [open,setOpen]=useState('');
   const first=useRef(true);
   const busy=useRef(onBusy);busy.current=onBusy;
@@ -79,27 +78,23 @@ export function Ps5Games({apps,Modal,disabled,onBusy}:{apps:App[];Modal:DeckModa
     finally{setSearching(false);busy.current(false);}
   },[]);
   useEffect(()=>{if(first.current&&!disabled){first.current=false;void search();}},[disabled,search]);
-  useEffect(()=>window.todojuegos?.onDeckProgress(event=>{if(event.id==='ps5-game')setProgress({done:event.done,total:event.total,index:event.index||0});}),[]);
-  async function send(items:Item[],app:string){
-    setSending(items);setProgress({done:0,total:0,index:0});setError('');setNotice('');setFailed([]);onBusy(true);
-    try{
-      const result=await api<Result>('sendPs5Games',{keys:items.map(item=>item.key)}),title=apps.find(item=>item.id===app)?.name||app;
-      const what=items.length===1?items[0].name:count(result.sent,'juego','juegos');
-      if(result.sent)setNotice(what+(result.sent===1?' ya está en la PS5. ':' ya están en la PS5. ')+(items.every(item=>/^Tu (?:archivo de claves|firmware)$/.test(item.name))?'Si '+title+' está abierto, cerralo y volvé a abrirlo.':'Abrí '+title+' para jugar.'));
-      setFailed(result.failed);
-      if(result.cancelled)setError('Envío cancelado.');
-      else if(result.stopped)setError('El envío se interrumpió. '+result.stopped);
-      setFound(await api<Found>('findPs5Games'));
-    }catch(cause){setError((cause as Error).message);}
-    finally{setSending(null);onBusy(false);}
+  // What was sent is no longer missing.
+  useEffect(()=>{if(sent===seen.current)return;seen.current=sent;if(sent)void search();},[sent,search]);
+  function send(items:Item[],app:string){
+    const title=apps.find(item=>item.id===app)?.name||app,one=items.length===1;
+    addPs5Tasks([{key:'batch/games/'+items.map(item=>item.key).join(),name:one?items[0].name:count(items.length,'juego','juegos')+' a '+title,icon:apps.find(item=>item.id===app)?.icon,verb:'Pasando',cancel:'cancelPs5Game',run:async(show,stopped)=>{
+      if(!one)show({detail:'Para '+title});
+      const result=await api<Result>('sendPs5Games',{keys:items.map(item=>item.key)});
+      const text=result.sent?(one?'Ya está en la PS5. ':count(result.sent,'juego ya está','juegos ya están')+' en la PS5. ')+(items.every(item=>/^Tu (?:archivo de claves|firmware)$/.test(item.name))?'Si '+title+' está abierto, cerralo y volvé a abrirlo.':'Abrí '+title+' para jugar.'):'';
+      if(result.failed.length||result.stopped)throw Error([text,result.stopped&&'El envío se interrumpió. '+result.stopped,...result.failed.slice(0,8).map(item=>one?item.reason:item.name+': '+item.reason),result.failed.length>8&&'Y '+number(result.failed.length-8)+' más.'].filter(Boolean).join(' '));
+      return [stopped()&&text?'Cancelado.':'',text].filter(Boolean).join(' ');
+    }}]);
   }
   async function choose(own:Own,app:string){
-    setError('');setNotice('');
-    try{const picked=await api<Item|null>('pickPs5Switch',{key:own.pick});if(picked)await send([picked],app);}
+    setError('');
+    try{const picked=await api<Item|null>('pickPs5Switch',{key:own.pick});if(picked)send([picked],app);}
     catch(cause){setError((cause as Error).message);}
   }
-  const percent=progress.total?Math.floor(100*progress.done/progress.total):0;
-  const cancel=()=>void api('cancelPs5Game').catch(()=>{});
   const appOf=(id:string)=>apps.find(item=>item.id===id)||{id,name:id,icon:''};
   const ready=found?.ports.filter(port=>port.options.length)||[],missing=found?.ports.filter(port=>!port.options.length)||[];
   const groups=useMemo(()=>{
@@ -108,22 +103,15 @@ export function Ps5Games({apps,Modal,disabled,onBusy}:{apps:App[];Modal:DeckModa
     return [...result];
   },[found]);
   const shown=useMemo(()=>groups.find(([app])=>app===open)?.[1].filter(emulator=>emulator.games.length),[groups,open]);
-  const button=(key:string,name:string,app:string)=>sending?.length===1&&sending[0].key===key
-    ?<button type="button" className="btn" aria-label={'Cancelar envío de '+name} onClick={cancel}><LoaderCircle size={17} className="spin" aria-hidden="true"/> {percent} % <X size={15} aria-hidden="true"/></button>
-    :<button type="button" className="btn" aria-label={'Pasar '+name+' a la PS5'} disabled={disabled||searching||Boolean(sending)} onClick={()=>void send([{key,name}],app)}><Send size={17} aria-hidden="true"/> Pasar</button>;
-  const messages=<>
-    {sending&&(sending.length>1||shown)&&<div className="ps5-sending">
-      <div><strong role="status">{sending.length>1?number(Math.min(progress.index+1,sending.length))+' de '+number(sending.length)+' · ':''}{sending[progress.index]?.name}</strong><small>{progress.total?bytes(progress.done)+' de '+bytes(progress.total):'Preparando el envío…'}</small></div>
-      <button type="button" className="btn" onClick={cancel}><X size={17} aria-hidden="true"/> Cancelar</button>
-      <progress value={percent} max={100} aria-label="Envío a la PS5"/>
-    </div>}
-    {error&&<p className="deck-message error" role="alert">{error}</p>}{notice&&<p className="deck-message" role="status">{notice}</p>}
-    {failed.length>0&&<details className="ps5-missing" open={failed.length<4}><summary>{count(failed.length,'juego no se pudo pasar','juegos no se pudieron pasar')}</summary><ul className="folder-list">{failed.map((item,index)=><li key={index}><span>{item.name}<small>{item.reason}</small></span></li>)}</ul></details>}
-  </>;
+  const button=(key:string,name:string,app:string)=>{
+    const task=taskOf(tasks,'batch/games/'+key);
+    return task?<TaskState task={task}/>:<button type="button" className="btn" aria-label={'Pasar '+name+' a la PS5'} disabled={disabled||searching} onClick={()=>send([{key,name}],app)}><Send size={17} aria-hidden="true"/> Pasar</button>;
+  };
+  const messages=error&&<p className="deck-message error" role="alert">{error}</p>;
   return <section className="deck-panel panel ps5-games" aria-labelledby="ps5-games-heading">
     <div className="deck-panel-head">
       <div><h2 id="ps5-games-heading">Juegos para la PS5</h2><p>{searching?'Buscando juegos compatibles…':found?DECK[found.deck]:'Buscamos los juegos que les faltan a tus ports.'}</p></div>
-      <div className="deck-actions"><button type="button" className="btn" disabled={disabled||searching||Boolean(sending)} onClick={()=>void search()}>{searching?<LoaderCircle size={17} className="spin" aria-hidden="true"/>:<Search size={17} aria-hidden="true"/>} Buscar juegos</button></div>
+      <div className="deck-actions"><button type="button" className="btn" disabled={disabled||searching} onClick={()=>void search()}>{searching?<LoaderCircle size={17} className="spin" aria-hidden="true"/>:<Search size={17} aria-hidden="true"/>} Buscar juegos</button></div>
     </div>
     {!shown&&messages}
     {found&&!ready.length&&<p className="helper">{missing.length?'No encontramos juegos compatibles para los ports que todavía no tienen el suyo.':'A ningún port instalado le falta su juego.'}</p>}
@@ -144,7 +132,7 @@ export function Ps5Games({apps,Modal,disabled,onBusy}:{apps:App[];Modal:DeckModa
       </div>)}</div>}
       {list.some(item=>item.own.length)&&<div className="ps5-options">{list.flatMap(item=>item.own).map(own=>{const keys=own.system==='switchkeys',name=keys?'Tu archivo de claves':'Tu firmware';return <div key={own.system} className="ps5-option">
         <span>{keys?'Tus claves de Switch':'Tu firmware de Switch'}<small>{own.source?[place(own.source),count(own.files,'archivo','archivos'),bytes(own.size)].join(' · '):'Hace falta para jugar. Elegí '+(keys?'tu prod.keys y, si lo tenés, title.keys.':'el .zip o todos los archivos .nca.')}</small></span>
-        <div className="ps5-own">{own.key&&button(own.key,name,id)}<button type="button" className={own.key?'btn text':'btn'} aria-label={'Elegir '+name.toLowerCase()} disabled={disabled||searching||Boolean(sending)} onClick={()=>void choose(own,id)}>{own.key?'Elegir otro':'Elegir'}</button></div>
+        <div className="ps5-own">{own.key&&button(own.key,name,id)}<button type="button" className={own.key?'btn text':'btn'} aria-label={'Elegir '+name.toLowerCase()} disabled={disabled||searching} onClick={()=>void choose(own,id)}>{own.key?'Elegir otro':'Elegir'}</button></div>
       </div>;})}</div>}
       {games.length>0&&<button type="button" className="btn" onClick={()=>setOpen(id)}>Elegir juegos</button>}
     </li>;})}</ul></>}
@@ -160,7 +148,7 @@ export function Ps5Games({apps,Modal,disabled,onBusy}:{apps:App[];Modal:DeckModa
     </li>;})}</ul></details>}
     {shown&&shown.length>0&&<Modal title="Elegir juegos" subtitle={appOf(open).name} wide onClose={()=>setOpen('')}>
       {messages}
-      <GamePicker emulators={shown} free={found?.free??null} sending={Boolean(sending)} disabled={disabled||searching} onSend={items=>void send(items,open)}/>
+      <GamePicker emulators={shown} free={found?.free??null} disabled={disabled||searching} onSend={items=>{send(items,open);setOpen('');}}/>
     </Modal>}
   </section>;
 }

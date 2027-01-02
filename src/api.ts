@@ -1,4 +1,4 @@
-export type DeckProgress={id:string;phase?:'verify'|'copy'|'commit';done:number;total:number;index?:number};
+export type DeckProgress={id:string;phase?:string;done:number;total:number;index?:number;count?:number};
 export type GameExitEvent={kind:'rom'|'port';id:string};
 export type AppUpdateState={status:'idle'|'checking'|'available'|'downloading'|'downloaded'|'up-to-date'|'dev'|'error';version:string;nextVersion?:string|null;progress?:number;error?:string};
 declare global {interface Window {todojuegos:{call:(method:string,data?:any)=>Promise<{ok:boolean,data:any,error?:string}>,onChange:(cb:()=>void)=>()=>void,onDeckProgress:(cb:(progress:DeckProgress)=>void)=>()=>void,onGameExit?:(cb:(event:GameExitEvent)=>void)=>()=>void,onAppUpdate?:(cb:(state:AppUpdateState)=>void)=>()=>void}}}

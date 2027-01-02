@@ -48,6 +48,7 @@ For a PS5 that already runs homebrew and has an FTP server on port 2121. Open **
 - **Archivos `.elf`** (`.elf` files): update the ones of Payload Manager and go back to the earlier version. The ones that depend on the firmware are changed by hand.
 - **Partidas por usuario** (Saves by user): keep copies of the saves of your PS5 and PS4 games on this PC, apart for each user of the console. The PS5 encrypts them, so they only work for the same console and the same user, and Deckstop cannot put them back yet.
 - **Sitios de la PS5** (Pages of the PS5): open the pages that `.elf` files serve, such as the one of Payload Manager. They are remembered for the next time.
+- **In the background:** you can keep using Deckstop while it copies or updates. The PS5 tasks run one at a time and stay minimized in a corner; click them to see their progress or cancel them. Updating a homebrew only sends the files that changed.
 
 ![PS5 section with its pages and emulators](docs/screenshots/ps5.png)
 

@@ -1,12 +1,15 @@
 // Installs or updates a PS5 homebrew app from a .zip the person chose.
-// Everything is sent to a separate folder and read back first. Only then are files swapped, by renaming, so the
-// swap is short and can be undone. Saved games, settings and files the .zip does not have are left alone.
+// Creating a file is slow on the console (about 20 ms each) and reading one is not, so an update first finds out
+// which files the console already has and sends only the others, to a separate folder, where they are read back.
+// Only then are files swapped, by renaming, so the swap is short and can be undone. Saved games, settings and
+// files the .zip does not have are left alone.
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const {pipeline}=require('node:stream/promises'),{Transform}=require('node:stream');
 const yauzl=require('yauzl');
-const {withFtp}=require('./ps5-ftp.cjs');
+const {withFtp,withCrew,share}=require('./ps5-ftp.cjs');
 const {HOMEBREW,TITLE,SAVE_FOLDER,SKIP,PRIVATE,clean,parseJson,running}=require('./ps5.cjs');
 const WORK='/data/deckstop',RECORD='deckstop-install.json',CHANGES='deckstop-cambios.json';
+const READERS=6,WRITERS=3,CREATE=1024**2; // CREATE: what making a file costs, in bytes sent
 const MAX_FILES=50000,MAX_TOTAL=120*1024**3;
 const SETTINGS=/^(?:.*\.(?:ini|cfg|toml)|(?:config|settings)\.json)$/i,USER_FOLDER=/^user_?data$/i;
 
@@ -27,6 +30,11 @@ function openZip(file){
   zip.on('end',()=>resolve({entries,close:()=>zip.close(),stream:entry=>new Promise((ok,no)=>zip.openReadStream(entry,(problem,stream)=>problem?no(problem):ok(stream)))}));
   zip.readEntry();
  }));
+}
+/** Another reader of a .zip that is already open. yauzl fails if one of several streams of the same reader is cut. */
+function anotherReader(file){
+ return new Promise((resolve,reject)=>yauzl.open(file,{lazyEntries:true,autoClose:false},(error,zip)=>error?reject(Error('No se pudo abrir el .zip.')):resolve({
+  close:()=>zip.close(),stream:entry=>new Promise((ok,no)=>zip.openReadStream(entry,(problem,stream)=>problem?no(problem):ok(stream)))})));
 }
 async function small(zip,entry,max){
  if(!entry||entry.uncompressedSize>max)return null;
@@ -83,10 +91,16 @@ function belongsToPerson(name){
 }
 const parent=name=>name.includes('/')?name.slice(0,name.lastIndexOf('/')):'';
 async function listed(ftp,folder){try{return await ftp.list(folder);}catch(error){if(error.code===550)return null;throw error;}}
-async function removeTree(ftp,folder){
- const entries=await listed(ftp,folder);if(!entries)return;
- for(const entry of entries){if(entry.type==='dir')await removeTree(ftp,folder+'/'+entry.name);else await ftp.remove(folder+'/'+entry.name);}
- await ftp.removeFolder(folder);
+async function removeTree(ftp,folder,crew=[ftp]){
+ const files=[],folders=[];
+ async function visit(where){
+  const entries=await listed(ftp,where);if(!entries)return;
+  folders.unshift(where);
+  for(const entry of entries){if(entry.type==='dir')await visit(where+'/'+entry.name);else files.push(where+'/'+entry.name);}
+ }
+ await visit(folder);
+ await share(crew,files,(client,file)=>client.remove(file));
+ for(const empty of folders)await ftp.removeFolder(empty);
 }
 function folderMaker(ftp){
  const made=new Set();
@@ -124,7 +138,7 @@ async function planOf(ftp,base,names){
   if(!folders.has(where))folders.set(where,await listed(ftp,base+(where&&'/'+where)));
   const current=folders.get(where)?.find(entry=>entry.name===name.slice(where?where.length+1:0));
   if(current&&current.type!=='file')throw Error('La versión instalada tiene una estructura distinta: '+name);
-  plan.push({name,replaces:Boolean(current)});
+  plan.push({name,replaces:Boolean(current),size:current?.size});
  }
  return plan;
 }
@@ -151,61 +165,90 @@ async function swap(target,ftp,{base,from,old,plan,outgoing=[],before=async()=>{
  return added;
 }
 /** The change is done: keep the replaced files to go back, and do not report a failure if tidying up fails. */
-async function keep(ftp,old,previous,added){
+async function keep(ftp,old,previous,added,crew=[ftp]){
  try{
-  await removeTree(ftp,previous);
+  await removeTree(ftp,previous,crew);
   if(!await listed(ftp,old))return;
   await ftp.write(old+'/'+CHANGES,socket=>pipeline([Buffer.from(JSON.stringify({added}))],socket));
   await ftp.rename(old,previous);
  }catch{}
 }
 
-async function install(target,pkg,{app=null,version='',repo='',progress=()=>{},home=HOMEBREW,work=WORK}={}){
+/** Whether the console has exactly this file. */
+async function intact(ftp,file,item,each=()=>{}){
+ const crc=crcCounter();let size=0;
+ await ftp.each(file,chunk=>{crc.update(chunk);size+=chunk.length;each(chunk.length);});
+ return size===item.size&&crc.value()===item.crc;
+}
+
+/** `signal` cancels while nothing has changed yet; `commit` is called when it is too late for that. */
+async function install(target,pkg,{app=null,version='',repo='',progress=()=>{},signal,commit=()=>{},home=HOMEBREW,work=WORK}={}){
  const folder=app?app.id:pkg.folder,base=home+'/'+folder,staged=work+'/nuevo/'+folder,old=work+'/cambio/'+folder,previous=work+'/anterior/'+folder;
  const stat=await fs.promises.stat(pkg.file).catch(()=>null);
  if(!stat||stat.size+':'+stat.mtimeMs!==pkg.stamp)throw Error('El .zip cambió. Elegilo otra vez.');
  const closed=async ftp=>{if(app&&await running(ftp,[app.id.slice(0,9),app.title]))throw Error('Cerrá '+app.name+' en la PS5 y probá otra vez.');};
  const zip=await openZip(pkg.file);
- let started=false;
+ let started=false;const readers=[zip];
  try{
   const files=collect(zip.entries).files.filter(item=>item.name.startsWith(pkg.base)).map(item=>({...item,path:item.name.slice(pkg.base.length)})).filter(item=>item.path!==RECORD);
-  return await withFtp({...target,timeout:60000},async ftp=>{
-   await closed(ftp);
-   const make=folderMaker(ftp);
-   for(const name of ['','nuevo','cambio','anterior'])await make(work,name);
-   if(app&&await listed(ftp,old))await undo(ftp,base,old);
-   // A new app must not share its identifier with one that is already there, whatever its folder is called.
-   const there=(await ftp.list(home)).some(entry=>entry.name===folder||repo&&!app&&entry.name.startsWith(pkg.titleId));
-   if(there!==Boolean(app))throw Error('La lista de la PS5 cambió. Actualizala y elegí el .zip otra vez.');
-   started=true;await removeTree(ftp,staged);await make(staged);
+  const slow={...target,timeout:60000};
+  return await withFtp(slow,ftp=>withCrew(slow,ftp,READERS,async crew=>{
+   const stop=()=>{for(const client of crew)client.fail(Error('Instalación cancelada.'));};
+   signal?.throwIfAborted();signal?.addEventListener('abort',stop,{once:true});
+   try{
+    await closed(ftp);
+    const make=folderMaker(ftp);
+    for(const name of ['','nuevo','cambio','anterior'])await make(work,name);
+    if(app&&await listed(ftp,old))await undo(ftp,base,old);
+    // A new app must not share its identifier with one that is already there, whatever its folder is called.
+    const there=(await ftp.list(home)).some(entry=>entry.name===folder||repo&&!app&&entry.name.startsWith(pkg.titleId));
+    if(there!==Boolean(app))throw Error('La lista de la PS5 cambió. Actualizala y elegí el .zip otra vez.');
+    started=true;await removeTree(ftp,staged,crew);await make(staged);
 
-   const total=2*files.reduce((sum,item)=>sum+item.size,0)||1;let done=0;
-   for(const item of files){
-    if(parent(item.path))await make(staged,parent(item.path));
-    const crc=crcCounter();
-    const check=new Transform({transform(chunk,_encoding,next){crc.update(chunk);progress(done+=chunk.length,total);next(null,chunk);}});
-    await ftp.write(staged+'/'+item.path,async socket=>pipeline(await zip.stream(item.entry),check,socket));
-    if(crc.value()!==item.crc)throw Error('El .zip está dañado: '+item.path);
-   }
-   for(const item of files){
-    const crc=crcCounter();let size=0;
-    await ftp.each(staged+'/'+item.path,chunk=>{crc.update(chunk);size+=chunk.length;progress(done+=chunk.length,total);});
-    if(size!==item.size||crc.value()!==item.crc)throw Error('Un archivo llegó dañado a la PS5. No se cambió nada: probá otra vez.');
-   }
-   const record={format:1,version:version||pkg.version||pkg.content,exact:Boolean(version||pkg.version),content:pkg.content,replaces:app?.recorded||'',...(repo||app?.repo)&&{repo:repo||app.repo}};
-   const data=Buffer.from(JSON.stringify(record));
-   await ftp.write(staged+'/'+RECORD,socket=>pipeline([data],socket));
+    // What the person changed stays, and what is already the same does not travel again.
+    const skip=new Set();let kept=0;
+    if(app){
+     const now=new Map((await planOf(ftp,base,files.map(item=>item.path))).map(entry=>[entry.name,entry]));
+     for(const item of files)if(now.get(item.path).replaces&&belongsToPerson(item.path)){skip.add(item.path);kept++;}
+     const alike=files.filter(item=>!skip.has(item.path)&&now.get(item.path).size===item.size),all=alike.reduce((sum,item)=>sum+item.size+1,0)||1;let seen=0;
+     await share(crew,alike,async(client,item)=>{
+      if(await intact(client,base+'/'+item.path,item,length=>progress(seen+=length,all,{phase:'compare'})))skip.add(item.path);
+      progress(++seen,all,{phase:'compare'});
+     });
+    }
+    const sending=files.filter(item=>!skip.has(item.path)),total=sending.reduce((sum,item)=>sum+2*item.size+CREATE,0)||1;let done=0,index=0;
+    const tell=length=>progress(done+=length,total,{phase:'install',index,count:sending.length});
+    for(const item of sending)if(parent(item.path))await make(staged,parent(item.path));
+    const writers=crew.slice(0,WRITERS),from=new Map([[ftp,zip]]);
+    for(const client of writers.slice(1)){const reader=await anotherReader(pkg.file);readers.push(reader);from.set(client,reader);}
+    await share(writers,sending,async(client,item)=>{
+     const crc=crcCounter(),file=staged+'/'+item.path;
+     const check=new Transform({transform(chunk,_encoding,next){crc.update(chunk);tell(chunk.length);next(null,chunk);}});
+     await client.write(file,async socket=>pipeline(await from.get(client).stream(item.entry),check,socket));
+     if(crc.value()!==item.crc)throw Error('El .zip está dañado: '+item.path);
+     if(!await intact(client,file,item,tell))throw Error('Un archivo llegó dañado a la PS5. No se cambió nada: probá otra vez.');
+     index++;tell(CREATE);
+    });
+    const record={format:1,version:version||pkg.version||pkg.content,exact:Boolean(version||pkg.version),content:pkg.content,replaces:app?.recorded||'',...(repo||app?.repo)&&{repo:repo||app.repo}};
+    const data=Buffer.from(JSON.stringify(record));
+    await ftp.write(staged+'/'+RECORD,socket=>pipeline([data],socket));
+    const ready=()=>{signal?.throwIfAborted();signal?.removeEventListener('abort',stop);commit();};
 
-   if(!app){await ftp.rename(staged,base);return {id:folder,updated:false,files:files.length,kept:0};}
+    if(!app){ready();await ftp.rename(staged,base);progress(total,total,{phase:'install',index,count:index});return {id:folder,updated:false,files:files.length,kept:0};}
 
-   // Decide everything before moving the first file.
-   const all=await planOf(ftp,base,[...files.map(item=>item.path),RECORD]),plan=all.filter(({name,replaces})=>!(replaces&&belongsToPerson(name))),kept=all.length-plan.length;
-   await keep(ftp,old,previous,await swap(target,ftp,{base,from:staged,old,plan,before:()=>closed(ftp)}));
-   return {id:folder,updated:true,files:plan.length-1,kept};
-  });
+    // Decide everything before moving the first file, with what the console has now: sending can take a while.
+    const all=await planOf(ftp,base,[...files.map(item=>item.path),RECORD]);
+    if(all.some(({name,replaces})=>skip.has(name)&&!replaces))throw Error('La versión instalada cambió mientras se copiaba. Probá otra vez.');
+    const plan=all.filter(({name,replaces})=>{if(skip.has(name))return false;if(replaces&&belongsToPerson(name)){kept++;return false;}return true;});
+    const added=await swap(target,ftp,{base,from:staged,old,plan,before:async()=>{await closed(ftp);ready();}});
+    await keep(ftp,old,previous,added,crew);
+    progress(total,total,{phase:'install',index,count:index});
+    return {id:folder,updated:true,files:plan.length-1,kept};
+   }finally{signal?.removeEventListener('abort',stop);}
+  }));
  }finally{
-  zip.close();
-  if(started)await withFtp(target,ftp=>removeTree(ftp,staged)).catch(()=>{});
+  for(const reader of readers)reader.close();
+  if(started)await withFtp({...target,timeout:30000},ftp=>withCrew(target,ftp,WRITERS,crew=>removeTree(ftp,staged,crew))).catch(()=>{});
  }
 }
 module.exports={RECORD,CHANGES,planOf,swap,keep,openZip,inspect,install,matches,versionFrom,belongsToPerson,listed,removeTree,folderMaker,undo,parent};

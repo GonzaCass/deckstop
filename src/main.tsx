@@ -1,5 +1,6 @@
 import {DeckLinkPanel,GameSyncChoice} from './DeckLink';
 import {Ps5Panel} from './Ps5Panel';
+import {Ps5Tray} from './Ps5Tray';
 import {SendGameDialog,type GameToDeck} from './SendGameDialog';
 import {PlatformIcon} from './PlatformIcon';
 import {PortShelf} from './PortShelf';
@@ -259,6 +260,7 @@ function App(){
         </button>}
       </section>
     </div>
+    <Ps5Tray/>
     {toast&&<div className={'toast '+(toast.error?'error':'')} role={toast.error?'alert':'status'}>{toast.error?<TriangleAlert size={19}/>:<Check size={19}/>}<span>{toast.text}</span><IconBtn icon={X} label="Cerrar mensaje" onClick={()=>setToast(null)}/></div>}
     {cover&&<CoverModal target={cover} onClose={()=>setCover(null)}/>}
     {port&&<PortModal p={port} onClose={()=>setPort(null)}/>}
